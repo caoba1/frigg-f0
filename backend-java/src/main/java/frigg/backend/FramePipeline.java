@@ -25,6 +25,11 @@ import java.util.logging.Logger;
  * pipeline exactly as the frame came out (see {@link FrameRecord}); and an
  * output that leaves the OQ waits for the drawer, which is waiting for it
  * (see {@link DrawerSync}).
+ *
+ * The {@link Vigilante} supervises the processor: if the AP stops
+ * returning results while work is in progress or pending, it declares the
+ * AP dead in the log (naming the frame it died on), and every dummy the
+ * OQ emits from then on carries the {@code "apDead"} mark.
  */
 public final class FramePipeline {
 
@@ -68,6 +73,7 @@ public final class FramePipeline {
     private final AnalysisFrameBuffer afb;
     private final FrameHistory history;
     private final OutputQueue oq;
+    private final Vigilante vigilante;
     private volatile Consumer<ProcessorContext> contextHook;
     private volatile boolean running;
     private volatile boolean stopped;
@@ -113,6 +119,23 @@ public final class FramePipeline {
                 record.state(FrameState.DISCARDED_LATE);
             }
         });
+        // The Vigilante (Carlos's decision, 2026-12-29) watches the
+        // processor: the worker reports each frame it takes and each
+        // result it returns (see process()), and the Vigilante declares
+        // the AP dead if results stop coming while work is in progress
+        // or waiting in the AFB. Its declaration feeds the OQ's dummy
+        // mark — the only outward signal of the death.
+        this.vigilante = new Vigilante(config.vigilanteTimeoutSeconds,
+                () -> afb.size() > 0,
+                () -> {
+                    java.util.List<Integer> waiting = afb.peekSeqs();
+                    return waiting.isEmpty() ? -1 : waiting.get(0);
+                },
+                seq -> {
+                    FrameRecord record = tracker.get(seq);
+                    return record == null ? null : record.frameId();
+                });
+        oq.setApDeadSupplier(vigilante::isDead);
     }
 
     /** Optional observer called with the context of each frame as the
@@ -129,9 +152,11 @@ public final class FramePipeline {
         worker = new Thread(this::workerLoop, "afb-processor");
         worker.setDaemon(true);
         worker.start();
+        vigilante.start();
         LOG.info("FramePipeline started (OQ timeout=" + config.oqFrameTimeoutSeconds
                 + " s, WARTER pool max=" + config.warterPoolMax
-                + ", NFP=" + config.nfpFramesPast + ")");
+                + ", NFP=" + config.nfpFramesPast
+                + ", Vigilante timeout=" + config.vigilanteTimeoutSeconds + " s)");
     }
 
     public synchronized void stop() {
@@ -140,6 +165,7 @@ public final class FramePipeline {
         if (worker != null) {
             worker.interrupt();
         }
+        vigilante.stop();
         oq.shutdown();
         LOG.info("FramePipeline stopped (frames still waiting in the AFB: "
                 + afb.size() + ")");
@@ -233,6 +259,10 @@ public final class FramePipeline {
         LOG.info("Processor: working on present seq=" + record.seq()
                 + " (hasPast=" + context.hasPast() + ", hasFuture=" + context.hasFuture()
                 + ", reachable past=" + context.pastFrames().size() + "/" + config.nfpFramesPast + ")");
+        // The Vigilante's bookkeeping: this frame is now in the AP's
+        // hands. If analyze() never returns (the AP died), this is the
+        // frame the declaration will name.
+        vigilante.frameStarted(record.seq());
         AnalysisResult result;
         try {
             result = analyzer.analyze(record.data(), record.filetype());
@@ -243,6 +273,9 @@ public final class FramePipeline {
             LOG.log(Level.SEVERE, "Analyzer threw for seq=" + record.seq(), e);
             result = AnalysisResult.error("Processing failed: " + e.getMessage());
         }
+        // Control came back from the AP — even with an exception, the AP
+        // answered. Only silence counts toward the Vigilante's threshold.
+        vigilante.resultReturned();
         record.state(FrameState.PROCESSED);
         // The frame has been processed: its arrival signal closes.
         record.pendingSignal().close();
@@ -263,6 +296,11 @@ public final class FramePipeline {
 
     public OutputQueue oq() {
         return oq;
+    }
+
+    /** The Vigilante: the supervisor that declares the AP's death. */
+    public Vigilante vigilante() {
+        return vigilante;
     }
 
     public PipelineConfig config() {

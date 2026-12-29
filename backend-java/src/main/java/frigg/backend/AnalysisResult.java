@@ -9,7 +9,8 @@ package frigg.backend;
  * Python reference backend's FrameAnalysisResult (backend/schemas.py),
  * which the frontend depends on:
  * {"pitchHz": number|null, "energy": number, "harmonicEnergy": number,
- *  "detected": boolean, "error"?: string, "dummy"?: true}.
+ *  "detected": boolean, "error"?: string, "dummy"?: true,
+ *  "apDead"?: true}.
  */
 public final class AnalysisResult {
 
@@ -20,15 +21,30 @@ public final class AnalysisResult {
     public final String error;
     /** True only on the OQ's dummy payload; real results never set it. */
     public final boolean dummy;
+    /** The Vigilante's mark (Carlos's decision, 2026-12-29): true only on
+     *  a dummy the OQ emits AFTER the {@link Vigilante} has declared the
+     *  AP (Audio Processor) dead. Absent (false) on every real result and
+     *  on every dummy emitted before the declaration — a merely slow AP
+     *  never produces this mark; its late frames are governed by the
+     *  WARTER delay rule instead. The mark travels in this result itself,
+     *  in the same response as the dummy: there is no new channel. */
+    public final boolean apDead;
 
     public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
                           boolean detected, String error, boolean dummy) {
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy, false);
+    }
+
+    public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
+                          boolean detected, String error, boolean dummy,
+                          boolean apDead) {
         this.pitchHz = pitchHz;
         this.energy = energy;
         this.harmonicEnergy = harmonicEnergy;
         this.detected = detected;
         this.error = error;
         this.dummy = dummy;
+        this.apDead = apDead;
     }
 
     public static AnalysisResult error(String message) {
@@ -37,9 +53,15 @@ public final class AnalysisResult {
 
     /** The dummy payload the OQ emits for a frame whose result is late. */
     public static AnalysisResult dummy(double timeoutSeconds) {
+        return dummy(timeoutSeconds, false);
+    }
+
+    /** The dummy payload, with the Vigilante's mark when the AP's death
+     *  has already been declared at emission time. */
+    public static AnalysisResult dummy(double timeoutSeconds, boolean apDead) {
         return new AnalysisResult(null, 0.0, 0.0, false,
                 "dummy output: frame result did not arrive within "
-                        + timeoutSeconds + " s", true);
+                        + timeoutSeconds + " s", true, apDead);
     }
 
     /**
@@ -68,6 +90,9 @@ public final class AnalysisResult {
         }
         if (dummy) {
             sb.append(",\"dummy\":true");
+        }
+        if (apDead) {
+            sb.append(",\"apDead\":true");
         }
         sb.append('}');
         return sb.toString();
