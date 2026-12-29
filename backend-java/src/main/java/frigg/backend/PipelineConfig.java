@@ -42,9 +42,29 @@ public final class PipelineConfig {
     /** Maximum accepted audio payload, in MiB. Default 10. */
     public final int maxAudioSizeMb;
 
+    /** Fault injection (Carlos's scenario, 2026-12-29): when true, the
+     *  analyzer is wrapped in a {@link DeadAnalyzerSimulation} and dies —
+     *  as if the C executable that reviews the frame and returns the pitch
+     *  had taken a SIGSEGV — producing no results ever again, while frames
+     *  keep arriving. Off by default; the normal backend is unaffected. */
+    public final boolean simulateDeadAnalyzer;
+
+    /** Death point of the fault injection: how many frames the analyzer
+     *  still analyzes normally before dying. 0 = dead from the very first
+     *  frame. Only meaningful when {@link #simulateDeadAnalyzer} is on. */
+    public final int analyzerDeathAfterFrames;
+
     public PipelineConfig(double oqFrameTimeoutSeconds, int warterPoolMax, int nfpFramesPast,
                           double energyThreshold, int minPitchHz, int maxPitchHz,
                           int port, int maxAudioSizeMb) {
+        this(oqFrameTimeoutSeconds, warterPoolMax, nfpFramesPast, energyThreshold,
+                minPitchHz, maxPitchHz, port, maxAudioSizeMb, false, 0);
+    }
+
+    public PipelineConfig(double oqFrameTimeoutSeconds, int warterPoolMax, int nfpFramesPast,
+                          double energyThreshold, int minPitchHz, int maxPitchHz,
+                          int port, int maxAudioSizeMb,
+                          boolean simulateDeadAnalyzer, int analyzerDeathAfterFrames) {
         if (oqFrameTimeoutSeconds <= 0) {
             throw new IllegalArgumentException("oqFrameTimeoutSeconds must be > 0");
         }
@@ -54,6 +74,9 @@ public final class PipelineConfig {
         if (nfpFramesPast < 0) {
             throw new IllegalArgumentException("nfpFramesPast must be >= 0");
         }
+        if (analyzerDeathAfterFrames < 0) {
+            throw new IllegalArgumentException("analyzerDeathAfterFrames must be >= 0");
+        }
         this.oqFrameTimeoutSeconds = oqFrameTimeoutSeconds;
         this.warterPoolMax = warterPoolMax;
         this.nfpFramesPast = nfpFramesPast;
@@ -62,6 +85,8 @@ public final class PipelineConfig {
         this.maxPitchHz = maxPitchHz;
         this.port = port;
         this.maxAudioSizeMb = maxAudioSizeMb;
+        this.simulateDeadAnalyzer = simulateDeadAnalyzer;
+        this.analyzerDeathAfterFrames = analyzerDeathAfterFrames;
     }
 
     /** Configuration from the environment, with the documented defaults. */
@@ -74,7 +99,28 @@ public final class PipelineConfig {
                 envInt("MIN_PITCH_HZ", 80),
                 envInt("MAX_PITCH_HZ", 1000),
                 envInt("FLASK_PORT", 8080),
-                envInt("MAX_AUDIO_SIZE_MB", 10));
+                envInt("MAX_AUDIO_SIZE_MB", 10),
+                envBool("SIMULAR_ANALIZADOR_MUERTO", false),
+                envInt("SIMULAR_MUERTE_TRAS_FRAMES", 0));
+    }
+
+    private static boolean envBool(String name, boolean fallback) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        String normalized = value.trim().toLowerCase(java.util.Locale.ROOT);
+        if (normalized.equals("true") || normalized.equals("1")
+                || normalized.equals("yes") || normalized.equals("si")
+                || normalized.equals("sí")) {
+            return true;
+        }
+        if (normalized.equals("false") || normalized.equals("0")
+                || normalized.equals("no")) {
+            return false;
+        }
+        throw new IllegalStateException(
+                "Environment variable " + name + " is not a boolean: " + value);
     }
 
     private static int envInt(String name, int fallback) {

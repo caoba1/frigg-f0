@@ -49,8 +49,19 @@ public final class FriggBackendServer {
     }
 
     public static FriggBackendServer create(PipelineConfig config) {
-        return new FriggBackendServer(config,
-                new FramePipeline(config, new WavFrameAnalyzer(config)));
+        FrameAnalyzer analyzer = new WavFrameAnalyzer(config);
+        if (config.simulateDeadAnalyzer) {
+            // Fault injection (Carlos's scenario, 2026-12-29): the analyzer
+            // dies like a C executable killed by SIGSEGV and never answers
+            // again, while frames keep arriving. Only when configured.
+            analyzer = new DeadAnalyzerSimulation(analyzer,
+                    config.analyzerDeathAfterFrames);
+            LOG.warning("FAULT INJECTION ACTIVE (SIMULAR_ANALIZADOR_MUERTO): "
+                    + "the analyzer will die after "
+                    + config.analyzerDeathAfterFrames
+                    + " analyzed frame(s) and produce no results ever again");
+        }
+        return new FriggBackendServer(config, new FramePipeline(config, analyzer));
     }
 
     public void start() throws IOException {
