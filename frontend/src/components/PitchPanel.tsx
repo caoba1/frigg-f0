@@ -175,10 +175,10 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     // frame, nowhere else. The selected contour joins only an immediately
     // preceding slot that also carries the selected method's value, so it
     // breaks across any gap and never interpolates over one (RF-06, RF-07).
-    const methodFields: { key: PitchMethod; field: 'pitchPeakHz' | 'pitchYinHz' | 'pitchAcfZcrHz' }[] = [
+    const methodFields: { key: PitchMethod; field: 'pitchPeakHz' | 'pitchYinHz' | 'pitchAaHz' }[] = [
       { key: 'peak', field: 'pitchPeakHz' },
       { key: 'yin', field: 'pitchYinHz' },
-      { key: 'rnd', field: 'pitchAcfZcrHz' },
+      { key: 'rnd', field: 'pitchAaHz' },
     ];
     let needlePitch: { hz: number; y: number } | null = null;
     // muted sets first, selected set last so the color sits on top
@@ -256,7 +256,7 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
   }, [frames, playbackFrame, needleFrac, minFreq, maxFreq, showNeedle, pitchMode]);
 
   const hasPitches = frames.some(f => f.state === 'data'
-    && (typeof f.pitchPeakHz === 'number' || typeof f.pitchYinHz === 'number' || typeof f.pitchAcfZcrHz === 'number' || typeof f.pitchHz === 'number'));
+    && (typeof f.pitchPeakHz === 'number' || typeof f.pitchYinHz === 'number' || typeof f.pitchAaHz === 'number' || typeof f.pitchHz === 'number'));
 
   // Movable needle (fourth batch, req. 2): press or drag on the plot seeks.
   // The x→time conversion is the same one the drawing uses — PLOT_LEFT_PX

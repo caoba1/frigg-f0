@@ -38,7 +38,7 @@ export type FrameOutcome =
       // Per-method estimates carried by the same result, when the backend
       // serves them (fourth batch, req. 3). Each is independent: a method
       // with no estimate for this frame is simply absent here.
-      series?: { peak?: number; yin?: number; acfZcr?: number };
+      series?: { peak?: number; yin?: number; aa?: number };
     }
   | { kind: 'dummy' }
   // The request itself failed. `httpStatus` present means the API answered
@@ -139,12 +139,12 @@ export default function useCallManager() {
     }
     clearTimer(seq);
     if (outcome.kind === 'dummy') {
-      framesRef.current.set(seq, { ...rec, state: 'dummy', pitchHz: undefined, harmonicEnergy: undefined, pitchPeakHz: undefined, pitchYinHz: undefined, pitchAcfZcrHz: undefined });
+      framesRef.current.set(seq, { ...rec, state: 'dummy', pitchHz: undefined, harmonicEnergy: undefined, pitchPeakHz: undefined, pitchYinHz: undefined, pitchAaHz: undefined });
       traceEvent({ kind: 'frame_dummy', seq });
     } else {
       const valid = typeof outcome.pitchHz === 'number' && isFinite(outcome.pitchHz) && outcome.pitchHz > 0;
       const series = outcome.series ?? {};
-      const hasSeries = typeof series.peak === 'number' || typeof series.yin === 'number' || typeof series.acfZcr === 'number';
+      const hasSeries = typeof series.peak === 'number' || typeof series.yin === 'number' || typeof series.aa === 'number';
       // A frame is 'data' when the result carries any pitch at all — the
       // primary pitchHz or any single method's estimate; it is 'nodata'
       // only when the backend answered and found no pitch by any method.
@@ -156,7 +156,7 @@ export default function useCallManager() {
             harmonicEnergy: outcome.harmonicEnergy,
             pitchPeakHz: series.peak,
             pitchYinHz: series.yin,
-            pitchAcfZcrHz: series.acfZcr,
+            pitchAaHz: series.aa,
           }
         : { ...rec, state: 'nodata', pitchHz: undefined, harmonicEnergy: outcome.harmonicEnergy });
       traceEvent({ kind: 'frame_data', seq, pitchHz: valid ? outcome.pitchHz : null });

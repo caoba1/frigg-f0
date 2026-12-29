@@ -31,7 +31,7 @@ export const strings = {
     groupLabel: 'Método:',
     modePeak: 'Pico espectral',
     modeYin: 'YIN',
-    modeOwn: 'ACF-ZCR',
+    modeOwn: 'ACF-AMDF-HE',
     emptyNotice: 'El contorno de pitch aparecerá al reproducir',
     canvasLabel: 'Contorno de pitch: frecuencia en hercios frente a tiempo, de 0 a 6 segundos. La aguja se puede mover pulsando o arrastrando sobre el gráfico.',
   },

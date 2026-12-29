@@ -429,19 +429,18 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     // read ONLY from its own result field — one method's estimate is never
     // derived from another's. Legacy bridge: when the result carries NO
     // per-method field at all (both current backends: a single merged
-    // pitchHz), that pitchHz IS the ACF-ZCR chain (autocorrelation with
-    // the zero-crossing fallback), so it feeds the ACF-ZCR set — the
-    // number is the backend's real measurement
+    // pitchHz), that pitchHz IS the house estimator ACF-AMDF-HE (AA), so
+    // it feeds the AA set — the number is the backend's real measurement
     // for this frame, only named for what it is. The bridge applies per
     // frame and disappears on its own once a result carries any per-method
     // field. See the loop report for the backend dependency.
     const methodHz = (v: number | null | undefined) =>
       (typeof v === 'number' && isFinite(v) && v > 0) ? v : undefined;
-    const hasMethodFields = result.pitchPeakHz != null || result.pitchYinHz != null || result.pitchAcfZcrHz != null;
+    const hasMethodFields = result.pitchPeakHz != null || result.pitchYinHz != null || result.pitchAaHz != null;
     const series = {
       peak: methodHz(result.pitchPeakHz),
       yin: methodHz(result.pitchYinHz),
-      acfZcr: methodHz(result.pitchAcfZcrHz) ?? (!hasMethodFields && pitchHz !== null ? pitchHz : undefined),
+      aa: methodHz(result.pitchAaHz) ?? (!hasMethodFields && pitchHz !== null ? pitchHz : undefined),
     };
     resolveRequest(frameId, { kind: 'data', pitchHz, harmonicEnergy, series });
   }
