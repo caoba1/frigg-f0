@@ -1,0 +1,150 @@
+// frigg
+// Copyright (C) 2026 Carlos de Obaldia Pastor
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package frigg.backend;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.logging.Logger;
+
+/**
+ * Assigns sequence numbers and tracks arrival order and gaps
+ * (specification point 1). The sequence number is parsed from the trailing
+ * integer of the frame_id the frontend already sends ("file_frame_12" -&gt;
+ * 12); ids without a number fall back to arrival order. At any moment a
+ * frame can be located: whether it arrived, which frame precedes or follows
+ * it, and which sequence numbers are missing.
+ */
+public final class SequenceTracker {
+
+    private static final Logger LOG = Logger.getLogger(SequenceTracker.class.getName());
+
+    /** Result of registering a frame: the record and any newly seen gaps. */
+    public record Registration(FrameRecord record, List<Integer> newGaps) {
+    }
+
+    private final Map<Integer, FrameRecord> records = new HashMap<>();
+    private int arrivalCounter = 0;
+    private Integer highestSeq;
+    private Integer lowestSeq;
+
+    /** Extracts the trailing integer of a frame_id, or null if it has none. */
+    public static Integer parseSequence(String frameId) {
+        if (frameId == null) {
+            return null;
+        }
+        int start = frameId.length();
+        while (start > 0 && Character.isDigit(frameId.charAt(start - 1))) {
+            start--;
+        }
+        if (start == frameId.length()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(frameId.substring(start));
+        } catch (NumberFormatException e) {
+            LOG.warning("SequenceTracker: could not parse sequence from frame_id="
+                    + frameId + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Registers an arriving frame. The returned Registration carries the
+     * sequence numbers this arrival reveals as missing (skipped over) that
+     * were not known missing before. Duplicates keep the first arrival.
+     */
+    public synchronized Registration register(String frameId, byte[] data, String filetype) {
+        Integer parsed = parseSequence(frameId);
+        int seq;
+        if (parsed == null) {
+            seq = (highestSeq == null) ? 0 : highestSeq + 1;
+            LOG.info("SequenceTracker: frame_id " + frameId
+                    + " has no sequence number; assigned seq=" + seq + " by arrival order");
+        } else {
+            seq = parsed;
+        }
+
+        List<Integer> newGaps = new ArrayList<>();
+        if (highestSeq != null && seq > highestSeq + 1) {
+            for (int s = highestSeq + 1; s < seq; s++) {
+                if (!records.containsKey(s)) {
+                    newGaps.add(s);
+                }
+            }
+            if (!newGaps.isEmpty()) {
+                LOG.warning("SequenceTracker: gap detected — frame(s) " + newGaps
+                        + " missing before seq=" + seq + " (frame_id=" + frameId + ")");
+            }
+        }
+
+        FrameRecord existing = records.get(seq);
+        if (existing != null) {
+            LOG.warning("SequenceTracker: duplicate frame seq=" + seq + " (frame_id="
+                    + frameId + "); keeping the first arrival");
+            return new Registration(existing, newGaps);
+        }
+
+        FrameRecord record = new FrameRecord(seq, frameId, data, filetype,
+                arrivalCounter++, System.nanoTime(), System.currentTimeMillis());
+        records.put(seq, record);
+        highestSeq = (highestSeq == null) ? seq : Math.max(highestSeq, seq);
+        lowestSeq = (lowestSeq == null) ? seq : Math.min(lowestSeq, seq);
+        LOG.info("SequenceTracker: frame arrived seq=" + seq + " frame_id=" + frameId
+                + " arrival_index=" + record.arrivalIndex());
+        return new Registration(record, newGaps);
+    }
+
+    public synchronized FrameRecord get(int seq) {
+        return records.get(seq);
+    }
+
+    public synchronized boolean hasArrived(int seq) {
+        return records.containsKey(seq);
+    }
+
+    /** True when seq lies inside the seen range but never arrived. */
+    public synchronized boolean isMissing(int seq) {
+        return lowestSeq != null && lowestSeq <= seq && seq <= highestSeq
+                && !records.containsKey(seq);
+    }
+
+    /** All sequence numbers inside the seen range that never arrived. */
+    public synchronized List<Integer> missing() {
+        List<Integer> result = new ArrayList<>();
+        if (lowestSeq == null) {
+            return result;
+        }
+        for (int s = lowestSeq; s <= highestSeq; s++) {
+            if (!records.containsKey(s)) {
+                result.add(s);
+            }
+        }
+        return result;
+    }
+
+    /** The frame with seq-1, or null if it has not arrived. */
+    public synchronized FrameRecord predecessor(int seq) {
+        return records.get(seq - 1);
+    }
+
+    /** The frame with seq+1, or null if it has not arrived. */
+    public synchronized FrameRecord successor(int seq) {
+        return records.get(seq + 1);
+    }
+
+    /** Sequence numbers sorted by arrival, not by seq. */
+    public synchronized List<Integer> arrivalOrder() {
+        List<FrameRecord> byArrival = new ArrayList<>(records.values());
+        byArrival.sort(Comparator.comparingInt(FrameRecord::arrivalIndex));
+        List<Integer> result = new ArrayList<>(byArrival.size());
+        for (FrameRecord record : byArrival) {
+            result.add(record.seq());
+        }
+        return result;
+    }
+}
