@@ -12,7 +12,7 @@ import {debugLog} from '../utils/debug';
 import { traceEvent } from '../utils/debug';
 import useCallManager from '../components/CallManager';
 import type { SyncLight } from '../components/CallManager';
-import { FRAME_HOP_SEC } from '../config/processingConfig';
+import { FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { NEEDLE_SMOOTHING_TAU_MS, WAVEFORM_EMIT_INTERVAL_MS } from '../config/uiConfig';
 import { colors } from '../config/uiConfig';
 import { strings } from '../config/strings';
@@ -98,6 +98,25 @@ const App: React.FC = () => {
     setNeedleFrac(frac);
   }, []);
 
+  // Needle seek (fourth batch, req. 1–2): the needle governs during
+  // playback. A needle move in EITHER panel lands here and moves the one
+  // master position: the local needle state snaps to the target at once,
+  // and the seek request goes to RecordButton, whose <audio> element is
+  // the clock — it applies the position and re-syncs WaveSurfer from it,
+  // so both panels' needles always read the same position. The target is
+  // clamped just short of the session end: landing exactly on it would
+  // trip the playback limit reset in RecordButton instead of seeking.
+  const [seekRequest, setSeekRequest] = useState<{ timeSec: number; nonce: number } | null>(null);
+  const seekNonceRef = useRef(0);
+  const handleSeek = React.useCallback((timeSec: number) => {
+    if (!isFinite(timeSec)) return;
+    const t = Math.max(0, Math.min(SESSION_DURATION_SEC - 0.01, timeSec));
+    forceNeedleReset(t / SESSION_DURATION_SEC);
+    setPlaybackFrame(t / FRAME_HOP_SEC);
+    seekNonceRef.current += 1;
+    setSeekRequest({ timeSec: t, nonce: seekNonceRef.current });
+  }, [forceNeedleReset]);
+
   // log playbackFrame changes for debugging
   React.useEffect(() => {
     debugLog('[App] playbackFrame', playbackFrame);
@@ -155,6 +174,7 @@ const App: React.FC = () => {
         setPlaybackUrl={setPlaybackUrl}
         onPlaybackFrame={setPlaybackFrame} // updates
         onForceNeedleReset={forceNeedleReset}
+        seekRequest={seekRequest}
         onPlay={reset} // clear the pitch panel each time playback (re)starts
         // sync at "timeupdate" WaveSurfer's own cursor
         // playbackFrame (App state) is then passed down to both panels:
@@ -182,6 +202,7 @@ const App: React.FC = () => {
         playbackFrame={playbackFrame}
         onReady={(ws) => { wsRef.current = ws; debugLog('[App] WaveSurfer ready stored'); }}
         onNeedleFrac={(frac) => { rawNeedleRef.current = frac; }}   // raw emitter
+        onSeekRequest={handleSeek}
         emitIntervalMs={WAVEFORM_EMIT_INTERVAL_MS}
         showNeedle={true} />
       <PitchPanel
@@ -190,6 +211,7 @@ const App: React.FC = () => {
         needleFrac={needleFrac}    // <-- new
         pitchMode={pitchMode}
         setPitchMode={setPitchMode}
+        onSeek={handleSeek}
         showNeedle={true} />
       <ConfigPanel />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

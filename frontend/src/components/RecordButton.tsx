@@ -51,9 +51,14 @@ interface RecordButtonProps {
   onSyncTime?: (timeSec: number) => void; // notify external visualizer to seek/play
   onForceNeedleReset?: (frac?: number) => void; // hard-reset needle (bypass smoothing)
   onPlay?: () => void; // notify parent that playback is (re)starting, e.g. to clear the pitch panel
+  // Needle seek (fourth batch, req. 1–2): the needle governs, so moving it —
+  // in either panel — moves the master clock, which is this component's
+  // <audio> element. App issues a request with a fresh nonce per seek; the
+  // effect below applies it. Play/pause state is left untouched.
+  seekRequest?: { timeSec: number; nonce: number } | null;
 }
 
-const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, syncLight = 'api', hasGaps = false, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay }) => {
+const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, syncLight = 'api', hasGaps = false, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay, seekRequest = null }) => {
   const [recording, setRecording] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -217,6 +222,31 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
       audio.removeEventListener('error', onError as EventListener);
     };
   }, [playbackUrl]);
+
+  // Apply needle seeks to the master clock (fourth batch, req. 1–2). The
+  // nonce identifies each request, so dragging the needle fires one apply
+  // per step. Setting currentTime makes the element fire timeupdate, which
+  // re-runs the normal flow (frame sending catch-up, external sync); the
+  // explicit callbacks below cover the paused case, where a seek must move
+  // every needle even though no timeupdate-driven frame flow follows.
+  const lastSeekNonceRef = useRef<number>(-1);
+  useEffect(() => {
+    if (!seekRequest || seekRequest.nonce === lastSeekNonceRef.current) return;
+    lastSeekNonceRef.current = seekRequest.nonce;
+    const audio = audioRef.current;
+    if (!audio) return;
+    // Same clamp as App.handleSeek: just short of the session end, so the
+    // seek never trips the timeupdate limit reset below instead of seeking.
+    const t = Math.max(0, Math.min(SESSION_DURATION_SEC - 0.01, seekRequest.timeSec));
+    try { audio.currentTime = t; } catch (e) { debugLog('[RecordButton] seek: currentTime set skipped', e); }
+    if (onPlaybackFrame) {
+      try { onPlaybackFrame(t / FRAME_HOP_SEC); } catch (e) { debugLog('[RecordButton] seek: onPlaybackFrame error', e); }
+    }
+    try { if (onSyncTime) onSyncTime(t); } catch (e) { debugLog('[RecordButton] seek: onSyncTime error', e); }
+    try { if (onForceNeedleReset) onForceNeedleReset(t / SESSION_DURATION_SEC); } catch (e) { debugLog('[RecordButton] seek: onForceNeedleReset error', e); }
+    debugLog('[RecordButton] seek applied', { timeSec: t });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seekRequest]);
 
   // Track play/pause/ended on the audio element so the plain-language status
   // line under the controls can say what the app is doing right now.
@@ -395,7 +425,24 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     const harmonicEnergy = (typeof result.harmonicEnergy === 'number' && isFinite(result.harmonicEnergy))
       ? result.harmonicEnergy
       : undefined;
-    resolveRequest(frameId, { kind: 'data', pitchHz, harmonicEnergy });
+    // Per-method point sets (fourth batch, req. 3): each method's value is
+    // read ONLY from its own result field — one method's estimate is never
+    // derived from another's. Legacy bridge: when the result carries NO
+    // per-method field at all (both current backends: a single merged
+    // pitchHz), that pitchHz IS the product's own production chain, so it
+    // feeds the 'own' set — the number is the backend's real measurement
+    // for this frame, only named for what it is. The bridge applies per
+    // frame and disappears on its own once a result carries any per-method
+    // field. See the loop report for the backend dependency.
+    const methodHz = (v: number | null | undefined) =>
+      (typeof v === 'number' && isFinite(v) && v > 0) ? v : undefined;
+    const hasMethodFields = result.pitchPeakHz != null || result.pitchYinHz != null || result.pitchOwnHz != null;
+    const series = {
+      peak: methodHz(result.pitchPeakHz),
+      yin: methodHz(result.pitchYinHz),
+      own: methodHz(result.pitchOwnHz) ?? (!hasMethodFields && pitchHz !== null ? pitchHz : undefined),
+    };
+    resolveRequest(frameId, { kind: 'data', pitchHz, harmonicEnergy, series });
   }
     } catch (e) {
   traceEvent({ kind: 'post_frame_error', hopIndex, timeSec, error: String(e) });

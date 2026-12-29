@@ -6,7 +6,7 @@ import { useCallback, useRef, useState } from 'react';
 import { debugLog, traceEvent } from '../utils/debug';
 import { MAX_FRAMES_PER_SESSION, OQ_FRAME_TIMEOUT_MS } from '../config/processingConfig';
 import { DEFAULT_PITCH_MODE } from '../config/uiConfig';
-import type { FrameSlot } from '../types/analysis';
+import type { FrameSlot, PitchMethod } from '../types/analysis';
 
 // Frame pipeline state for the frontend, against the backend's AFB/OQ
 // architecture (see requisitos-frontend-20261229.md):
@@ -25,9 +25,21 @@ import type { FrameSlot } from '../types/analysis';
 // - A slot's state is final once resolved (RF-22): a late or duplicate
 //   output for an already-resolved sequence is noted in the debug log and
 //   discarded visually (RF-05, RF-21).
+// - A 'data' slot also keeps each pitch method's own estimate when the
+//   result carried one (fourth batch, req. 3): the three point sets live in
+//   the registry, and the radio selection only chooses which set is drawn
+//   in color — it never filters what is stored.
 
 export type FrameOutcome =
-  | { kind: 'data'; pitchHz: number | null; harmonicEnergy?: number }
+  | {
+      kind: 'data';
+      pitchHz: number | null;
+      harmonicEnergy?: number;
+      // Per-method estimates carried by the same result, when the backend
+      // serves them (fourth batch, req. 3). Each is independent: a method
+      // with no estimate for this frame is simply absent here.
+      series?: { peak?: number; yin?: number; own?: number };
+    }
   | { kind: 'dummy' }
   // The request itself failed. `httpStatus` present means the API answered
   // (so it is reachable); absent means a network-level failure.
@@ -127,12 +139,25 @@ export default function useCallManager() {
     }
     clearTimer(seq);
     if (outcome.kind === 'dummy') {
-      framesRef.current.set(seq, { ...rec, state: 'dummy', pitchHz: undefined, harmonicEnergy: undefined });
+      framesRef.current.set(seq, { ...rec, state: 'dummy', pitchHz: undefined, harmonicEnergy: undefined, pitchPeakHz: undefined, pitchYinHz: undefined, pitchOwnHz: undefined });
       traceEvent({ kind: 'frame_dummy', seq });
     } else {
       const valid = typeof outcome.pitchHz === 'number' && isFinite(outcome.pitchHz) && outcome.pitchHz > 0;
-      framesRef.current.set(seq, valid
-        ? { ...rec, state: 'data', pitchHz: outcome.pitchHz as number, harmonicEnergy: outcome.harmonicEnergy }
+      const series = outcome.series ?? {};
+      const hasSeries = typeof series.peak === 'number' || typeof series.yin === 'number' || typeof series.own === 'number';
+      // A frame is 'data' when the result carries any pitch at all — the
+      // primary pitchHz or any single method's estimate; it is 'nodata'
+      // only when the backend answered and found no pitch by any method.
+      framesRef.current.set(seq, (valid || hasSeries)
+        ? {
+            ...rec,
+            state: 'data',
+            pitchHz: valid ? (outcome.pitchHz as number) : undefined,
+            harmonicEnergy: outcome.harmonicEnergy,
+            pitchPeakHz: series.peak,
+            pitchYinHz: series.yin,
+            pitchOwnHz: series.own,
+          }
         : { ...rec, state: 'nodata', pitchHz: undefined, harmonicEnergy: outcome.harmonicEnergy });
       traceEvent({ kind: 'frame_data', seq, pitchHz: valid ? outcome.pitchHz : null });
     }
@@ -146,8 +171,10 @@ export default function useCallManager() {
     setFrames([]);
   }, []);
 
-  // pitch mode state (peak | yin | rnd)
-  const [mode, setMode] = useState<'peak' | 'yin' | 'rnd'>(DEFAULT_PITCH_MODE);
+  // pitch mode state: which of the three point sets is the colored one
+  // (fourth batch, req. 3). Display selection only — every method's points
+  // are kept in the registry regardless of the selection.
+  const [mode, setMode] = useState<PitchMethod>(DEFAULT_PITCH_MODE);
 
   return { frames, apiAvailable, registerRequest, resolveRequest, reset, mode, setMode };
 }

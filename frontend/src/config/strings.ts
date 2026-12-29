@@ -33,7 +33,7 @@ export const strings = {
     modeYin: 'YIN',
     modeOwn: 'Propio',
     emptyNotice: 'El contorno de pitch aparecerá al reproducir',
-    canvasLabel: 'Contorno de pitch: frecuencia en hercios frente a tiempo, de 0 a 6 segundos',
+    canvasLabel: 'Contorno de pitch: frecuencia en hercios frente a tiempo, de 0 a 6 segundos. La aguja se puede mover pulsando o arrastrando sobre el gráfico.',
   },
 
   recordButton: {
