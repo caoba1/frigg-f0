@@ -70,6 +70,7 @@ public final class FramePipeline {
     private final OutputQueue oq;
     private volatile Consumer<ProcessorContext> contextHook;
     private volatile boolean running;
+    private volatile boolean stopped;
     private Thread worker;
 
     public FramePipeline(PipelineConfig config, FrameAnalyzer analyzer) {
@@ -124,11 +125,13 @@ public final class FramePipeline {
 
     public synchronized void stop() {
         running = false;
+        stopped = true;
         if (worker != null) {
             worker.interrupt();
         }
         oq.shutdown();
-        LOG.info("FramePipeline stopped");
+        LOG.info("FramePipeline stopped (frames still waiting in the AFB: "
+                + afb.size() + ")");
     }
 
     /**
@@ -146,6 +149,12 @@ public final class FramePipeline {
      * returned handle resolves with that frame's output.
      */
     public synchronized OutputHandle submit(String frameId, byte[] data, String filetype) {
+        if (stopped) {
+            // A clear, immediate error instead of a frame silently queued
+            // into a pipeline nobody will ever drain (loop-4 finding L4-8).
+            throw new IllegalStateException("FramePipeline is stopped; frame "
+                    + frameId + " was not accepted");
+        }
         SequenceTracker.Registration registration = tracker.register(frameId, data, filetype);
         FrameRecord record = registration.record();
         // The handle is the drawer-side wait for this frame's output: if the
@@ -195,6 +204,11 @@ public final class FramePipeline {
     private void process(FrameRecord record) {
         record.state(FrameState.PROCESSING);
         history.setPresent(record.seq());
+        // Retention is the NFP window (Carlos's decision, 2026-12-29): the
+        // tracker's memory of the past is exactly that window behind the
+        // present; older records are forgotten, as FrameHistory already
+        // does with its own map.
+        tracker.forgetBelow(record.seq() - config.nfpFramesPast);
         ProcessorContext context = new ProcessorContext(record, history);
         Consumer<ProcessorContext> hook = contextHook;
         if (hook != null) {

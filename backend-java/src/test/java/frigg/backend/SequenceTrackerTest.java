@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -79,5 +80,23 @@ class SequenceTrackerTest {
         register(tracker, "file_frame_5");
         FrameRecord assigned = register(tracker, "mystery_frame");
         assertEquals(6, assigned.seq());
+    }
+
+    @Test
+    void forgetBelowReleasesOldRecordsAndForgottenFramesAreNotMissing() {
+        SequenceTracker tracker = new SequenceTracker();
+        for (int seq = 0; seq < 10; seq++) {
+            register(tracker, "file_frame_" + seq);
+        }
+        tracker.forgetBelow(7); // retention is the NFP window (Carlos, 2026-12-29)
+
+        assertEquals(3, tracker.size(), "only the window's records are kept");
+        assertNull(tracker.get(3), "an old record is forgotten");
+        assertNotNull(tracker.get(9), "a recent record is kept");
+        assertFalse(tracker.isMissing(3),
+                "a forgotten frame arrived and was released; it is not missing");
+        assertTrue(tracker.missing().isEmpty(),
+                "forgotten frames do not reappear as gaps");
+        assertEquals(7, tracker.forgottenBelow());
     }
 }

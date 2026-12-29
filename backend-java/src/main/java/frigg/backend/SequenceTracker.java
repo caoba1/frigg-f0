@@ -34,6 +34,10 @@ public final class SequenceTracker {
     private int arrivalCounter = 0;
     private Integer highestSeq;
     private Integer lowestSeq;
+    /** Retention watermark (Carlos's decision, 2026-12-29: retention is
+     *  the NFP window): records with a seq strictly below this have been
+     *  forgotten. Only ever advances. */
+    private int forgottenBelow = Integer.MIN_VALUE;
 
     /** Extracts the trailing integer of a frame_id, or null if it has none. */
     public static Integer parseSequence(String frameId) {
@@ -107,6 +111,30 @@ public final class SequenceTracker {
         return new Registration(record, newGaps, false);
     }
 
+    /**
+     * Forgets the records of frames older than {@code bound} (retention is
+     * the NFP window, Carlos's decision 2026-12-29): the backend's memory
+     * of the past is exactly that window, and anything older can be let go.
+     * Forgotten frames are not "missing" — they arrived, were processed,
+     * and were deliberately released.
+     */
+    public synchronized void forgetBelow(int bound) {
+        if (bound > forgottenBelow) {
+            forgottenBelow = bound;
+        }
+        records.keySet().removeIf(seq -> seq < forgottenBelow);
+    }
+
+    /** The retention watermark: seqs strictly below it have been forgotten. */
+    public synchronized int forgottenBelow() {
+        return forgottenBelow;
+    }
+
+    /** How many frame records are currently kept. */
+    public synchronized int size() {
+        return records.size();
+    }
+
     public synchronized FrameRecord get(int seq) {
         return records.get(seq);
     }
@@ -115,9 +143,12 @@ public final class SequenceTracker {
         return records.containsKey(seq);
     }
 
-    /** True when seq lies inside the seen range but never arrived. */
+    /** True when seq lies inside the seen range but never arrived.
+     *  Forgotten seqs (below the retention watermark) are not missing:
+     *  they arrived and were released on purpose. */
     public synchronized boolean isMissing(int seq) {
-        return lowestSeq != null && lowestSeq <= seq && seq <= highestSeq
+        return seq >= forgottenBelow
+                && lowestSeq != null && lowestSeq <= seq && seq <= highestSeq
                 && !records.containsKey(seq);
     }
 
@@ -127,7 +158,7 @@ public final class SequenceTracker {
         if (lowestSeq == null) {
             return result;
         }
-        for (int s = lowestSeq; s <= highestSeq; s++) {
+        for (int s = Math.max(lowestSeq, forgottenBelow); s <= highestSeq; s++) {
             if (!records.containsKey(s)) {
                 result.add(s);
             }

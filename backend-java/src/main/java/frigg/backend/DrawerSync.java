@@ -39,6 +39,10 @@ public final class DrawerSync {
     private final Map<Integer, OutputEnvelope> offered = new HashMap<>();
     private final Set<Integer> collected = new HashSet<>();
     private Consumer<Integer> onCollected;
+    /** Retention watermark (Carlos's decision, 2026-12-29: retention is
+     *  the NFP window): seqs strictly below this that the drawer already
+     *  collected have been forgotten. Only ever advances. */
+    private int forgottenBelow = Integer.MIN_VALUE;
 
     public synchronized void setOnCollected(Consumer<Integer> listener) {
         this.onCollected = listener;
@@ -64,6 +68,11 @@ public final class DrawerSync {
         synchronized (this) {
             long deadline = System.currentTimeMillis() + timeoutMillis;
             while (!offered.containsKey(seq)) {
+                if (seq < forgottenBelow) {
+                    // Already collected once and since forgotten under the
+                    // NFP retention window: it will not be offered again.
+                    return null;
+                }
                 long remaining = deadline - System.currentTimeMillis();
                 if (remaining <= 0) {
                     return null;
@@ -115,6 +124,26 @@ public final class DrawerSync {
 
     public synchronized boolean isCollected(int seq) {
         return collected.contains(seq);
+    }
+
+    /**
+     * Forgets what the drawer already collected below {@code bound}
+     * (retention is the NFP window, Carlos's decision 2026-12-29). An
+     * output still waiting for the drawer is never forgotten: the drawer
+     * sync rule outranks retention for a frame not yet collected.
+     */
+    public synchronized void forgetBelow(int bound) {
+        if (bound > forgottenBelow) {
+            forgottenBelow = bound;
+        }
+        offered.keySet().removeIf(seq -> seq < bound && collected.contains(seq));
+        collected.removeIf(seq -> seq < bound && !offered.containsKey(seq));
+        notifyAll();
+    }
+
+    /** How many outputs are currently offered to the drawer (kept). */
+    public synchronized int offeredCount() {
+        return offered.size();
     }
 
     /** How many outputs are currently waiting for the drawer. */

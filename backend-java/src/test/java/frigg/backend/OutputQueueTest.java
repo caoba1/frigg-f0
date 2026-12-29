@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Specification point 4: the OQ, its timers, dummies and WARTERs. */
@@ -243,6 +244,183 @@ class OutputQueueTest {
         assertEquals(3, oq.emitted().get(1).seq());
         assertFalse(oq.emitted().get(1).dummy());
         oq.shutdown();
+    }
+
+    // --- Carlos's decisions, 2026-12-29 (backend-decisiones loop, round 1) ---
+
+    @Test
+    void warterLogsWhatTheLateFrameWantedToSay() throws InterruptedException {
+        try (TestSupport.LogCapture logs = new TestSupport.LogCapture(Warter.class)) {
+            OutputQueue oq = new OutputQueue(TestSupport.config(TIMEOUT, 64));
+            SequenceTracker tracker = new SequenceTracker();
+            oq.expect(record(tracker, 0));
+            assertTrue(TestSupport.awaitTrue(() -> oq.warterFor(0) != null, 3000));
+            Warter warter = oq.warterFor(0);
+
+            AnalysisResult late = new AnalysisResult(432.5, 0.75, 0.25, true, null, false);
+            oq.deliver(0, late);
+
+            assertTrue(warter.awaitFinished(3000), "the WARTER should disintegrate");
+            // The delay is measured AND the discarded content is in the log:
+            // what the PF wanted to say is not thrown away in silence.
+            assertTrue(logs.anyMessageContains("what it wanted to say"),
+                    "the WARTER must log the late frame's content");
+            assertTrue(logs.anyMessageContains("432.5"),
+                    "the WARTER log must carry the discarded pitch value");
+            assertSame(late, warter.lateResult(),
+                    "the WARTER keeps the discarded result inspectable");
+            assertEquals(1, oq.emitted().size());
+            assertTrue(oq.emitted().get(0).dummy());
+            oq.shutdown();
+        }
+    }
+
+    @Test
+    void lateResultWithoutWarterIsDiscardedWithItsContentInTheLog() {
+        try (TestSupport.LogCapture logs = new TestSupport.LogCapture(OutputQueue.class)) {
+            OutputQueue oq = new OutputQueue(TestSupport.config(30.0, 64));
+            SequenceTracker tracker = new SequenceTracker();
+            oq.expect(record(tracker, 0));
+            oq.deliver(0, realResult(0.0)); // emitted at once; no WARTER exists
+            assertEquals(1, oq.emitted().size());
+
+            // A second, late delivery for the same frame (no WARTER waits):
+            // the OQ discards it, but logs its delay and its content first.
+            oq.deliver(0, new AnalysisResult(432.5, 0.75, 0.25, true, null, false));
+            assertEquals(1, oq.emitted().size(), "the late result must not be emitted");
+            assertTrue(logs.anyMessageContains("no WARTER is waiting")
+                            && logs.anyMessageContains("432.5"),
+                    "the discard without a WARTER must still log delay and content");
+            oq.shutdown();
+        }
+    }
+
+    @Test
+    void retentionIsTheNfpWindow() throws InterruptedException {
+        // NFP = 3 for this test: nothing older than 3 frames behind the
+        // emission pointer may be kept.
+        PipelineConfig config = new PipelineConfig(30.0, 64, 3, 0.02, 80, 1000, 0, 10);
+        OutputQueue oq = new OutputQueue(config);
+        SequenceTracker tracker = new SequenceTracker();
+        for (int seq = 0; seq < 12; seq++) {
+            oq.expect(record(tracker, seq));
+            oq.deliver(seq, realResult(seq));
+            assertNotNull(oq.drawerSync().awaitFrame(seq, 3000));
+        }
+        assertEquals(12 - 3, oq.retentionBelowSeq(),
+                "the watermark sits NFP behind the emission pointer (12)");
+        assertTrue(oq.slotCount() <= 4,
+                "slots older than the window are freed, kept=" + oq.slotCount());
+        assertTrue(oq.emitted().size() <= 4,
+                "emitted envelopes older than the window are freed, kept="
+                        + oq.emitted().size());
+        assertEquals(11, oq.emitted().get(oq.emitted().size() - 1).seq(),
+                "the newest output is always kept");
+        oq.shutdown();
+    }
+
+    @Test
+    void resultForAForgottenFrameIsDiscardedNotResurrected() throws InterruptedException {
+        PipelineConfig config = new PipelineConfig(30.0, 64, 3, 0.02, 80, 1000, 0, 10);
+        OutputQueue oq = new OutputQueue(config);
+        SequenceTracker tracker = new SequenceTracker();
+        java.util.concurrent.atomic.AtomicInteger discards =
+                new java.util.concurrent.atomic.AtomicInteger();
+        oq.setLateDiscardListener(seq -> discards.incrementAndGet());
+        for (int seq = 0; seq < 10; seq++) {
+            oq.expect(record(tracker, seq));
+            oq.deliver(seq, realResult(seq));
+            assertNotNull(oq.drawerSync().awaitFrame(seq, 3000));
+        }
+        int kept = oq.emitted().size();
+        // Frame 0 is long forgotten (watermark is 10-3=7): a stray late
+        // delivery must be discarded, never parked and re-emitted.
+        oq.deliver(0, realResult(99.0));
+        assertEquals(kept, oq.emitted().size(),
+                "a forgotten frame's result must not be emitted again");
+        assertEquals(1, discards.get(), "the discard is reported as a late discard");
+        oq.shutdown();
+    }
+
+    // --- Round 2 audit: interactions between the decisions ---
+
+    @Test
+    void warterOutlivesItsPrunedSlotAndStillLogsTheContent() throws InterruptedException {
+        try (TestSupport.LogCapture logs = new TestSupport.LogCapture(Warter.class)) {
+            // Short timer so frame 0 dummies out; NFP = 2 so its slot is
+            // pruned long before its late result shows up.
+            PipelineConfig config = new PipelineConfig(TIMEOUT, 64, 2,
+                    0.02, 80, 1000, 0, 10);
+            OutputQueue oq = new OutputQueue(config);
+            SequenceTracker tracker = new SequenceTracker();
+            oq.expect(record(tracker, 0));
+            assertTrue(TestSupport.awaitTrue(() -> oq.warterFor(0) != null, 3000),
+                    "frame 0 dummies out and its WARTER waits");
+            Warter warter = oq.warterFor(0);
+
+            for (int seq = 1; seq <= 6; seq++) {
+                oq.expect(record(tracker, seq));
+                oq.deliver(seq, realResult(seq));
+                assertNotNull(oq.drawerSync().awaitFrame(seq, 3000));
+            }
+            assertTrue(oq.retentionBelowSeq() > 0,
+                    "slot 0 is forgotten by now (watermark=" + oq.retentionBelowSeq() + ")");
+
+            int emittedBefore = oq.emitted().size();
+            oq.deliver(0, new AnalysisResult(432.5, 0.75, 0.25, true, null, false));
+
+            assertTrue(warter.awaitFinished(3000),
+                    "the WARTER still receives its frame after the slot was pruned");
+            assertTrue(logs.anyMessageContains("432.5"),
+                    "and logs what the frame wanted to say");
+            assertEquals(emittedBefore, oq.emitted().size(),
+                    "the late result is discarded, never emitted");
+            oq.shutdown();
+        }
+    }
+
+    @Test
+    void duplicateDeliveryLogsTheDiscardedContent() {
+        try (TestSupport.LogCapture logs = new TestSupport.LogCapture(OutputQueue.class)) {
+            OutputQueue oq = new OutputQueue(TestSupport.config(30.0, 64));
+            SequenceTracker tracker = new SequenceTracker();
+            oq.expect(record(tracker, 0));
+            oq.expect(record(tracker, 1));
+            // Slot 1 has its result but is blocked behind the pointer: a
+            // second delivery for it is a duplicate whose content used to
+            // be dropped with a bare warning.
+            oq.deliver(1, realResult(1.0));
+            oq.deliver(1, new AnalysisResult(432.5, 0.75, 0.25, true, null, false));
+            assertTrue(logs.anyMessageContains("duplicate result")
+                            && logs.anyMessageContains("432.5"),
+                    "a discarded duplicate's content is logged, not silently dropped");
+            oq.shutdown();
+        }
+    }
+
+    @Test
+    void shutdownDeliversEveryPendingEventToTheLog() {
+        try (TestSupport.LogCapture oqLogs = new TestSupport.LogCapture(OutputQueue.class);
+             TestSupport.LogCapture warterLogs = new TestSupport.LogCapture(Warter.class)) {
+            OutputQueue oq = new OutputQueue(TestSupport.config(TIMEOUT, 64));
+            SequenceTracker tracker = new SequenceTracker();
+            oq.expect(record(tracker, 0)); // will dummy out and spawn a WARTER
+            assertTrue(TestSupport.awaitTrue(() -> oq.warterFor(0) != null, 3000));
+            Warter warter = oq.warterFor(0);
+            oq.expect(record(tracker, 1)); // still waiting for its result at close
+
+            oq.shutdown();
+
+            assertTrue(warter.hasCompleted(),
+                    "shutdown returns only after each WARTER wrote its final line");
+            assertTrue(warterLogs.anyMessageContains("disintegrated without the frame"),
+                    "the WARTER's closing event is in the log");
+            assertTrue(oqLogs.anyMessageContains("seq=1")
+                            && oqLogs.anyMessageContains("still waiting for its result"),
+                    "a slot left waiting gets its closing line: no event is lost");
+            assertTrue(oqLogs.anyMessageContains("shutdown complete"),
+                    "the closing summary ends the session's record");
+        }
     }
 
     private static List<Integer> seqs(List<OutputEnvelope> envelopes) {

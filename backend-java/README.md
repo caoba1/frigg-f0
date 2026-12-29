@@ -33,14 +33,28 @@ Every frame travels: **SequenceTracker → AFB → processor → OQ → output**
   `OQ_FRAME_TIMEOUT_SECONDS`, the OQ emits a **dummy** output (marked
   `"dummy": true` in the result) and launches a **WARTER**.
 - **WARTER** — waits for one late frame. When it arrives, the WARTER logs
-  how long it was delayed, discards it, and disintegrates. If the WARTER
+  how long it was delayed and what the frame wanted to say (the content of
+  its result), discards it, and disintegrates. The delay is measured and
+  the discarded information is kept in the log (Carlos's decision,
+  2026-12-29). If the WARTER
   pool exceeds `WARTER_POOL_MAX`, all WARTERs disintegrate and the event is
   logged — including the new WARTER that triggered the overflow, which
   does not enter the emptied pool; no WARTER survives an overflow
   (Carlos's decision, 2026-12-29).
 - **Processor context** — while processing, a processor knows its present
   frame, whether the future block (next frame) has arrived, and can access
-  any frame up to **NFP** frames into the past.
+  any frame up to **NFP** frames into the past. The context is a snapshot
+  taken when processing starts.
+- **Retention is the NFP window** — the backend's memory of the past is
+  exactly NFP frames: OQ slots, emitted envelopes, drawer records and
+  tracker records older than that window behind the progress are freed
+  (Carlos's decision, 2026-12-29). An output still waiting for the drawer
+  is never freed by retention.
+- **Events live only in this backend's log** — there is no event channel
+  to the frontend (Carlos's decision, 2026-12-29). At shutdown the OQ
+  delivers every pending event to the log: slots still waiting get their
+  closing line and each WARTER writes its final line before shutdown
+  returns.
 - **Packaging** — frames are packed in the clear, with **no encryption and
   no quantization**: the bytes travel through the AFB, the processor and
   the OQ exactly as the frame came out.

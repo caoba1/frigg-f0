@@ -145,6 +145,11 @@ public final class FriggBackendServer {
             Thread.currentThread().interrupt();
             LOG.log(Level.WARNING, "Request interrupted", e);
             respond(exchange, 500, "{\"error\":\"Request interrupted\"}");
+        } catch (IllegalStateException e) {
+            // E.g. the pipeline is stopped: a clear, immediate 503 instead
+            // of a frame accepted into a pipeline nobody will drain.
+            LOG.log(Level.WARNING, "Request rejected: " + e.getMessage());
+            respond(exchange, 503, "{\"error\":" + MiniJson.quote(e.getMessage()) + "}");
         } catch (RuntimeException e) {
             LOG.log(Level.SEVERE, "Unhandled error in /api/analyze_frame", e);
             respond(exchange, 500, "{\"error\":\"Internal error\"}");

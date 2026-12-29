@@ -80,6 +80,11 @@ public final class OutputQueue {
     private final List<Consumer<OutputEnvelope>> listeners = new ArrayList<>();
     private Consumer<Integer> lateDiscardListener;
     private Integer nextEmitSeq;
+    /** Retention watermark (Carlos's decision, 2026-12-29: retention is
+     *  the NFP window): slots, emitted envelopes and drawer records with a
+     *  seq strictly below this have been forgotten. Only ever advances. */
+    private int retentionBelowSeq = Integer.MIN_VALUE;
+    private boolean shutdownDone;
 
     public OutputQueue(PipelineConfig config) {
         this.config = config;
@@ -164,6 +169,15 @@ public final class OutputQueue {
      */
     public synchronized void deliver(int seq, AnalysisResult result) {
         Slot slot = slots.get(seq);
+        if (slot == null && seq < retentionBelowSeq) {
+            // The slot was already forgotten under the NFP retention rule:
+            // this result is late by more than the whole window. It must
+            // not be parked as a new slot (that would resurrect and emit
+            // it); it goes to its WARTER if one still waits, else it is
+            // discarded here with its content in the log.
+            discardLateLocked(seq, null, result);
+            return;
+        }
         if (slot == null) {
             // The processor finished before the arrival signal opened the
             // slot (the AFB fires the signal after enqueueing). Park the
@@ -180,27 +194,51 @@ public final class OutputQueue {
             return;
         }
         if (slot.emitted) {
-            Warter warter = warterPool.get(seq);
-            if (warter != null && warter.onLateArrival(result)) {
-                LOG.info("OQ: late result for seq=" + seq + " handed to its WARTER");
-            } else {
-                LOG.warning("OQ: late result for seq=" + seq
-                        + " but no WARTER is waiting; discarding it");
-            }
-            notifyLateDiscarded(seq);
+            discardLateLocked(seq, slot.deadlineNanos, result);
             return;
         }
         if (slot.result != null) {
             // A second delivery for a frame that already has its result
             // (e.g. a duplicated submission reprocessed): the first result
-            // wins, mirroring the tracker's first-arrival rule.
+            // wins, mirroring the tracker's first-arrival rule. The
+            // duplicate's content is logged before it is dropped, like
+            // every other discarded PF (Carlos's decision, 2026-12-29).
             LOG.warning("OQ: duplicate result for seq=" + seq
-                    + "; keeping the first one");
+                    + "; keeping the first one; the duplicate said: ["
+                    + result.describe() + "]");
             return;
         }
         slot.result = result;
         LOG.info("OQ: result received for seq=" + seq);
         afterResultLocked(slot);
+    }
+
+    /**
+     * Discards a result that arrived after its dummy went out. The WARTER
+     * waiting for it takes it (and logs the delay and the content before
+     * killing the PF); if no WARTER waits anymore, the OQ itself logs the
+     * delay and what the frame wanted to say before discarding it, so the
+     * information is never thrown away in silence (Carlos's decision,
+     * 2026-12-29).
+     */
+    private void discardLateLocked(int seq, Long deadlineNanos, AnalysisResult result) {
+        Warter warter = warterPool.get(seq);
+        if (warter != null && warter.onLateArrival(result)) {
+            LOG.info("OQ: late result for seq=" + seq + " handed to its WARTER");
+        } else if (deadlineNanos != null) {
+            double delay = (System.nanoTime() - deadlineNanos) / 1_000_000_000.0;
+            String when = (delay >= 0)
+                    ? String.format("it arrived %.3f s after its deadline", delay)
+                    : "it arrived before its deadline (a duplicate delivery)";
+            LOG.warning("OQ: late result for seq=" + seq + " but no WARTER is "
+                    + "waiting; " + when + "; what it wanted to say: ["
+                    + result.describe() + "] — discarding it");
+        } else {
+            LOG.warning("OQ: late result for seq=" + seq + " arrived after its slot "
+                    + "was forgotten (older than the NFP retention window); what it "
+                    + "wanted to say: [" + result.describe() + "] — discarding it");
+        }
+        notifyLateDiscarded(seq);
     }
 
     /** Emits a slot that just received its result: on its own when the slot
@@ -258,6 +296,11 @@ public final class OutputQueue {
     }
 
     private void tryEmitLocked() {
+        emitReadyLocked();
+        pruneRetentionLocked();
+    }
+
+    private void emitReadyLocked() {
         while (nextEmitSeq != null) {
             Slot slot = slots.get(nextEmitSeq);
             if (slot == null) {
@@ -282,6 +325,41 @@ public final class OutputQueue {
             slot.emitted = true;
             nextEmitSeq++;
         }
+    }
+
+    /**
+     * Retention is the NFP window (Carlos's decision, 2026-12-29, closing
+     * loop-4 finding L4-5): once the emission pointer has moved on, slots
+     * and emitted envelopes older than NFP frames behind it are freed, and
+     * the drawer rendezvous forgets what it already handed over that far
+     * back. An output still waiting for the drawer is never freed here —
+     * the drawer sync rule outranks retention for a frame the drawer has
+     * not collected yet. Slots not yet emitted stay, whatever their age:
+     * the ordered stream still owes them their turn.
+     */
+    private void pruneRetentionLocked() {
+        if (nextEmitSeq == null) {
+            return;
+        }
+        int bound = nextEmitSeq - config.nfpFramesPast;
+        if (bound <= retentionBelowSeq) {
+            return;
+        }
+        retentionBelowSeq = bound;
+        slots.values().removeIf(slot -> slot.emitted && slot.seq < bound);
+        emitted.removeIf(envelope -> envelope.seq() < bound);
+        drawerSync.forgetBelow(bound);
+    }
+
+    /** The retention watermark: seqs strictly below it have been forgotten
+     *  by the OQ and the drawer rendezvous. */
+    public synchronized int retentionBelowSeq() {
+        return retentionBelowSeq;
+    }
+
+    /** How many slots the OQ currently holds (for tests and the log). */
+    public synchronized int slotCount() {
+        return slots.size();
     }
 
     private void emitLocked(OutputEnvelope envelope) {
@@ -332,10 +410,12 @@ public final class OutputQueue {
                 + warterPool.size() + ")");
     }
 
-    /** All outputs emitted so far, in emission order. The ordered stream
-     *  leaves strictly in sequence order; a detached output (a frame that
-     *  arrived after the pointer had passed its seq) is appended when it
-     *  is emitted, outside that order. */
+    /** The outputs emitted so far that are still retained, in emission
+     *  order. Retention is the NFP window (Carlos's decision, 2026-12-29):
+     *  envelopes older than that behind the emission pointer have been
+     *  freed. The ordered stream leaves strictly in sequence order; a
+     *  detached output (a frame that arrived after the pointer had passed
+     *  its seq) is appended when it is emitted, outside that order. */
     public synchronized List<OutputEnvelope> emitted() {
         return new ArrayList<>(emitted);
     }
@@ -354,16 +434,54 @@ public final class OutputQueue {
         return warterPool.size();
     }
 
-    /** Stops the timers and disintegrates every WARTER (shutdown). */
+    /**
+     * Shutdown. The pipeline's events live only in this backend's log
+     * (Carlos's decision, 2026-12-29: no event channel to the frontend),
+     * and at close every one of them is delivered to the log — none is
+     * lost. Concretely: every slot whose output never went out gets its
+     * closing line here (its fate is not left silent), every WARTER is
+     * disintegrated and this method waits for each WARTER thread to write
+     * its own final line before returning, and a closing summary ends the
+     * session's record.
+     */
     public void shutdown() {
         List<Warter> warters;
+        int emittedCount;
         synchronized (this) {
+            if (shutdownDone) {
+                return; // closing twice must not write the record twice
+            }
+            shutdownDone = true;
+            for (Slot slot : slots.values()) {
+                if (!slot.emitted) {
+                    LOG.warning("OQ: closing with seq=" + slot.seq
+                            + " still waiting for its result — no output will "
+                            + "be emitted for it");
+                }
+            }
+            emittedCount = emitted.size();
             warters = new ArrayList<>(warterPool.values());
             warterPool.clear();
         }
         for (Warter warter : warters) {
             warter.disintegrate();
         }
+        for (Warter warter : warters) {
+            try {
+                // Bounded wait: a WARTER's final log line must land before
+                // the session's record closes.
+                warter.awaitFinished(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                LOG.warning("OQ: interrupted while waiting for WARTER seq="
+                        + warter.seq() + " to close");
+                break;
+            }
+        }
         timers.shutdownNow();
+        LOG.info("OQ: shutdown complete — " + emittedCount
+                + " output(s) emitted, " + warters.size()
+                + " WARTER(s) disintegrated; every pipeline event of this "
+                + "session is in the log");
     }
 }
