@@ -52,7 +52,15 @@ export const strings = {
     statusLoaded: 'Audio listo. Pulsa Reproducir para ver su pitch.',
     statusLoadedFile: 'Audio listo: {name}. Pulsa Reproducir para ver su pitch.',
     statusPlaying: 'Reproduciendo y analizando…',
+    statusWaiting: 'Esperando datos…',
     statusDone: 'Reproducción terminada.',
+    // Plain language, no error tone, no frame counts or pipeline jargon (RF-09).
+    statusDoneWithGaps: 'Reproducción terminada. Faltan algunos datos en este tramo.',
+    // Accessible labels for the single status light (Carlos, 2026-12-29).
+    syncInSync: 'Todo actualizado',
+    syncWaiting: 'Esperando datos',
+    syncApiAvailable: 'Servicio de análisis disponible',
+    syncNoApi: 'Sin conexión con el servicio de análisis',
   },
 
   configPanel: {

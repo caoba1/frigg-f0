@@ -7,12 +7,17 @@ import { debugLog } from '../utils/debug';
 import { colors, PITCH_AXIS_MIN_HZ, PITCH_AXIS_MAX_HZ, PITCH_CANVAS_HEIGHT_PX, DEFAULT_PITCH_MODE, PLOT_LEFT_PX, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
 import { FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { strings } from '../config/strings';
+import type { FrameSlot } from '../types/analysis';
 
 type PitchResult = { pitchHz: number, energy: number } | null;
 
 interface PitchPanelProps {
   pitchResults?: PitchResult[];
-  pitches?: Array<{ time: number; pitchHz: number }>;
+  // The frame registry (RF-03), already in sequence order: the only source
+  // this panel draws from. A slot is drawn as a pitch point ('data'), as
+  // nothing ('nodata': the backend answered, no pitch), or as the gray
+  // waiting mark ('pending' / 'dummy').
+  frames?: FrameSlot[];
   lastAnalyzedFrame?: number;
   playbackFrame?: number;
   showNeedle?: boolean;
@@ -26,7 +31,7 @@ interface PitchPanelProps {
 
 const PitchPanel: React.FC<PitchPanelProps> = ({
   pitchResults = [],
-  pitches = [],
+  frames = [],
   lastAnalyzedFrame = -1,
   playbackFrame = -1,
   showNeedle = true,
@@ -119,26 +124,63 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     }
     vctx.textAlign = 'left';
 
-    // draw every point currently inside the window, not just newly-arrived ones
-    let prev: { x: number; y: number } | null = null;
-    for (const p of pitches) {
-      if (!p || p.time < startSec || p.time > endSec) { prev = null; continue; }
-      const x = timeToX(p.time);
-      const y = freqToY(p.pitchHz, plotH);
-      if (prev) {
-        vctx.strokeStyle = colors.pitchLine;
-        vctx.lineWidth = 1.5;
+    // Time-per-pixel, kept explicit (Carlos, 2026-12-29): one pixel on the x
+    // axis represents exactly this many seconds. A frame slot is one hop
+    // wide, so its mark spans FRAME_HOP_SEC / secondsPerPixel pixels — this
+    // is what decides what and how many pixels get drawn for a waiting or
+    // dummy stretch.
+    const secondsPerPixel = plotW > 0 ? WINDOW_SECONDS / plotW : 0;
+    const slotWidthPx = secondsPerPixel > 0 ? FRAME_HOP_SEC / secondsPerPixel : 0;
+
+    // The needle's time, from the same source the needle is drawn with.
+    const needleSec = (typeof needleFrac === 'number' && isFinite(needleFrac))
+      ? needleFrac * WINDOW_SECONDS
+      : playbackSec;
+
+    // Draw the registry in sequence order (RF-02, RF-12). 'data' slots are
+    // pitch points, joined only to an immediately preceding 'data' slot, so
+    // the contour breaks across any gap and never interpolates over one
+    // (RF-06, RF-07). 'pending' and 'dummy' slots draw the gray mark: a
+    // segment on the baseline across exactly the slot's pixel width — it
+    // carries no frequency, so it invents no data. For a dummy the mark is
+    // final (RF-22); for a pending slot it is replaced by the real point as
+    // soon as the OQ output lands. 'nodata' slots draw nothing: the backend
+    // answered and found no pitch.
+    const baselineY = freqToY(minFreq, plotH);
+    let prev: { x: number; y: number; seq: number } | null = null;
+    let needlePitch: { hz: number; y: number } | null = null;
+    for (const slot of frames) {
+      if (!slot || slot.timeSec < startSec || slot.timeSec > endSec) { prev = null; continue; }
+      const x = timeToX(slot.timeSec);
+      if (slot.state === 'data' && typeof slot.pitchHz === 'number') {
+        const y = freqToY(slot.pitchHz, plotH);
+        if (prev && slot.seq === prev.seq + 1) {
+          vctx.strokeStyle = colors.pitchLine;
+          vctx.lineWidth = 1.5;
+          vctx.beginPath();
+          vctx.moveTo(prev.x, prev.y);
+          vctx.lineTo(x, y);
+          vctx.stroke();
+        }
+        vctx.fillStyle = colors.pitchDot;
         vctx.beginPath();
-        vctx.moveTo(prev.x, prev.y);
-        vctx.lineTo(x, y);
+        vctx.arc(x, y, 2, 0, Math.PI * 2);
+        vctx.fill();
+        prev = { x, y, seq: slot.seq };
+        if (needleSec >= slot.timeSec && needleSec < slot.timeSec + frameDuration) {
+          needlePitch = { hz: slot.pitchHz, y };
+        }
+      } else if (slot.state === 'pending' || slot.state === 'dummy') {
+        vctx.strokeStyle = colors.pendingMark;
+        vctx.lineWidth = 2;
+        vctx.beginPath();
+        vctx.moveTo(x, baselineY + 0.5);
+        vctx.lineTo(x + slotWidthPx, baselineY + 0.5);
         vctx.stroke();
+        prev = null;
+      } else {
+        prev = null; // 'nodata': contour break, nothing drawn
       }
-      vctx.fillStyle = colors.pitchDot;
-      vctx.beginPath();
-      vctx.arc(x, y, 2, 0, Math.PI * 2);
-      vctx.fill();
-      debugLog(`[PitchPanel] added pitch ${p.pitchHz} at ${p.time}`);
-      prev = { x, y };
     }
 
     // draw playback needle: prefer needleFrac if provided (global alignment)
@@ -155,11 +197,29 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
       vctx.moveTo(pxMarker + 0.5, 0);
       vctx.lineTo(pxMarker + 0.5, h);
       vctx.stroke();
+      // Numeric readout on the needle (Carlos, 2026-12-29: "SÍ va"): the
+      // pitch of the frame the needle is currently on, in whole Hz, drawn
+      // beside the needle with the existing tick text style. Dummy and
+      // waiting slots never produce a readout (RF-10).
+      if (needlePitch) {
+        const label = `${Math.round(needlePitch.hz)} Hz`;
+        vctx.font = '11px sans-serif';
+        vctx.fillStyle = colors.tickText;
+        const labelY = Math.max(10, Math.min(plotH - 4, needlePitch.y - 8));
+        if (pxMarker + 8 + 44 <= w) {
+          vctx.textAlign = 'left';
+          vctx.fillText(label, pxMarker + 6, labelY);
+        } else {
+          vctx.textAlign = 'right';
+          vctx.fillText(label, pxMarker - 6, labelY);
+        }
+        vctx.textAlign = 'left';
+      }
     }
-    debugLog('[PitchPanel] draw', { pitchesLen: pitches.length, startSec, endSec, pxMarker });
-  }, [pitches, playbackFrame, needleFrac, minFreq, maxFreq, showNeedle]);
+    debugLog('[PitchPanel] draw', { framesLen: frames.length, startSec, endSec, pxMarker });
+  }, [frames, playbackFrame, needleFrac, minFreq, maxFreq, showNeedle]);
 
-  const hasPitches = pitches.length > 0;
+  const hasPitches = frames.some(f => f.state === 'data');
 
   return (
     <div style={{ border: `1px solid ${colors.panelBorder}`, borderRadius: 10, padding: 16, background: colors.panelBackground, position: 'relative' }}>

@@ -38,6 +38,17 @@ export const FRAME_HOP_SAMPLES = Math.round(SAMPLE_RATE * FRAME_HOP_SEC);
 export const SESSION_DURATION_SEC = 6;
 export const SESSION_DURATION_MS = SESSION_DURATION_SEC * 1000;
 
-// CallManager fallback/timeout behavior for pitch-analysis requests.
-export const PITCH_FALLBACK_HZ = 0; // plotted value when a request fails or times out
-export const REQUEST_TIMEOUT_MS = 1500; // how long to wait for an analyzer response before treating the frame as lost
+// Output-queue timing, mirrored from the backend (OQ_FRAME_TIMEOUT_SECONDS
+// in backend-java PipelineConfig): the drawer and the OQ wait the same X.
+// The frontend NEVER declares a frame lost on its own — the only loss
+// declaration is the OQ's dummy output. This timer only marks a frame as
+// long-waiting in the frame registry (RF-11); it produces no pitch point.
+// (The old CallManager fallback — a timeout that invented a point with
+// PITCH_FALLBACK_HZ — is derogated by RF-07 and has been removed.)
+export const OQ_FRAME_TIMEOUT_MS = 2000;
+
+// Draw-queue / frame-registry bound (RF-16): a session lasts
+// SESSION_DURATION_SEC with one frame per hop, so the registry can never
+// hold more than this many frames. Registrations beyond it are refused and
+// noted in the debug log instead of growing without limit.
+export const MAX_FRAMES_PER_SESSION = Math.floor(SESSION_DURATION_SEC / FRAME_HOP_SEC);
