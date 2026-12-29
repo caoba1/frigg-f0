@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -40,6 +41,11 @@ import java.util.logging.Logger;
  * blocked slot's timer expires before its turn comes, the slot is marked
  * expired and its dummy goes out when the pointer reaches it. The strict
  * output order therefore holds by construction, not by timer luck.
+ *
+ * Once the {@link Vigilante} has declared the AP dead, every dummy emitted
+ * from that moment on also carries the {@code "apDead"} mark in its result
+ * (Carlos's decision, 2026-12-29). The mark is the death's only outward
+ * signal, and it travels in the response itself — no new channel.
  */
 public final class OutputQueue {
 
@@ -79,6 +85,14 @@ public final class OutputQueue {
     private final List<OutputEnvelope> emitted = new ArrayList<>();
     private final List<Consumer<OutputEnvelope>> listeners = new ArrayList<>();
     private Consumer<Integer> lateDiscardListener;
+    /** Whether the Vigilante has declared the AP dead. Consulted at the
+     *  exact moment a dummy is emitted: dummies emitted after the
+     *  declaration carry the {@code "apDead"} mark in their result, the
+     *  ones before it do not (Carlos's decision, 2026-12-29, closing
+     *  finding H5 of the dead-analyzer loop — the mark travels in the
+     *  response itself, no new channel). Defaults to "not dead"; the
+     *  pipeline wires the Vigilante in. */
+    private volatile BooleanSupplier apDeadSupplier = () -> false;
     private Integer nextEmitSeq;
     /** Retention watermark (Carlos's decision, 2026-12-29: retention is
      *  the NFP window): slots, emitted envelopes and drawer records with a
@@ -104,6 +118,26 @@ public final class OutputQueue {
      *  dropped because no WARTER was waiting anymore). */
     public synchronized void setLateDiscardListener(Consumer<Integer> listener) {
         this.lateDiscardListener = listener;
+    }
+
+    /** Wires the Vigilante's declaration into dummy emission (see the
+     *  field's javadoc). The supplier is consulted per dummy, at emission
+     *  time, so the mark's boundary is exactly the declaration moment. */
+    public void setApDeadSupplier(BooleanSupplier supplier) {
+        this.apDeadSupplier = supplier != null ? supplier : () -> false;
+    }
+
+    /** The mark for a dummy emitted right now. A failing supplier must
+     *  never break emission: the dummy goes out unmarked and the failure
+     *  is logged. */
+    private boolean apDeadNow() {
+        try {
+            return apDeadSupplier.getAsBoolean();
+        } catch (RuntimeException e) {
+            LOG.log(Level.SEVERE, "OQ: AP-dead supplier failed; emitting "
+                    + "the dummy without the Vigilante's mark", e);
+            return false;
+        }
     }
 
     private void notifyLateDiscarded(int seq) {
@@ -281,13 +315,19 @@ public final class OutputQueue {
     }
 
     /** Emits the marked dummy for a slot whose result never came, advances
-     *  the emission pointer if the slot was at it, and launches its WARTER. */
+     *  the emission pointer if the slot was at it, and launches its WARTER.
+     *  If the Vigilante has already declared the AP dead, the dummy's
+     *  result carries the {@code "apDead"} mark as well. */
     private void emitDummyLocked(Slot slot) {
+        boolean apDead = apDeadNow();
         LOG.warning("OQ: frame seq=" + slot.seq + " did not arrive within "
                 + config.oqFrameTimeoutSeconds + " s — emitting DUMMY output "
-                + "and launching a WARTER");
+                + "and launching a WARTER" + (apDead
+                        ? " (the Vigilante has declared the AP dead: this "
+                                + "dummy carries the \"apDead\" mark)"
+                        : ""));
         emitLocked(new OutputEnvelope(slot.frameId, slot.seq,
-                AnalysisResult.dummy(config.oqFrameTimeoutSeconds), true));
+                AnalysisResult.dummy(config.oqFrameTimeoutSeconds, apDead), true));
         slot.emitted = true;
         if (nextEmitSeq != null && slot.seq == nextEmitSeq) {
             nextEmitSeq++;

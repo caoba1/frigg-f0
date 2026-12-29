@@ -140,12 +140,18 @@ class DeadAnalyzerFailureTest {
                     "dummies leave the OQ strictly in sequence order");
 
             // The single worker is parked inside the dead analyzer on the
-            // first frame; the rest never even leave the AFB.
+            // first frame; the rest are never taken by the processor.
             assertTrue(simulation.isDead());
             assertEquals(1, simulation.callsReceived(),
                     "only the frame being analyzed at the death is ever taken");
-            assertEquals(frames - 1, pipeline.afb().size(),
-                    "the frames behind it stay queued in the AFB");
+            // Carlos's drain rule (2026-12-29, closing finding H2): once a
+            // frame's dummy is out and its WARTER governs the discard, the
+            // frame leaves the AFB instead of occupying it all session.
+            // (This assertion read frames - 1 before the fix: that was
+            // the H2 evidence.)
+            assertEquals(0, pipeline.afb().size(),
+                    "once their dummies are out, the frames behind the death "
+                            + "are drained from the AFB");
             FrameRecord first = pipeline.tracker().get(0);
             assertEquals(FrameState.TIMED_OUT, first.state(),
                     "the record shows the OQ's decision (dummy), not the "
@@ -234,8 +240,11 @@ class DeadAnalyzerFailureTest {
 
             assertEquals(4, simulation.callsReceived(),
                     "three frames analyzed, the fourth call is the death");
-            assertEquals(4, pipeline.afb().size(),
-                    "frames 4..7 never leave the AFB");
+            assertEquals(0, pipeline.afb().size(),
+                    "frames 4..7 are never taken by the processor, and once "
+                            + "their dummies are out they are drained from "
+                            + "the AFB instead of occupying it all session "
+                            + "(before the drain rule this read 4: finding H2)");
             assertEquals(FrameState.TIMED_OUT, pipeline.tracker().get(3).state(),
                     "seq=3 is the frame in the dead analyzer's hands: the "
                             + "record shows the OQ's dummy decision, while its "
@@ -311,6 +320,48 @@ class DeadAnalyzerFailureTest {
                     () -> pipeline.oq().warterPoolSize() == 3, 5000),
                     "after the overflow the pool refills with the next WARTERs");
             assertNotNull(pipeline.oq().warterFor(6));
+        } finally {
+            pipeline.stop();
+        }
+    }
+
+    // --- Scenario D: sustained death does not fill the AFB ----------------
+
+    @Test
+    void sustainedDeathLeavesTheBufferEmptyOnceTheDummiesAreOut() throws Exception {
+        DeadAnalyzerSimulation simulation =
+                new DeadAnalyzerSimulation(echoAnalyzer(), 0);
+        FramePipeline pipeline =
+                new FramePipeline(failureConfig(0.2, 64, 0), simulation);
+        EmissionCapture capture = new EmissionCapture();
+        capture.registerOn(pipeline);
+        pipeline.start();
+        try {
+            int frames = 30;
+            FramePipeline.OutputHandle[] handles =
+                    new FramePipeline.OutputHandle[frames];
+            for (int seq = 0; seq < frames; seq++) {
+                handles[seq] = pipeline.submit("file_frame_" + seq,
+                        new byte[]{(byte) seq}, "audio/wav");
+            }
+            for (int seq = 0; seq < frames; seq++) {
+                OutputEnvelope output = handles[seq].await(5000);
+                assertNotNull(output);
+                assertTrue(output.dummy());
+            }
+            assertEquals(30, capture.seqs().size(),
+                    "every frame got its dummy, in order");
+            // Without the dummy drain the buffer would still hold 29
+            // frames at this point — every frame that queued behind the
+            // death — and it would keep growing with the session. With
+            // the drain, a frame leaves the buffer the moment its dummy
+            // goes out: the AFB holds only frames whose fate is open.
+            assertEquals(0, pipeline.afb().size(),
+                    "under sustained death the AFB must not accumulate "
+                            + "the whole session");
+            assertTrue(pipeline.afb().peekSeqs().isEmpty());
+            assertEquals(1, simulation.callsReceived(),
+                    "only the death frame was ever taken by the processor");
         } finally {
             pipeline.stop();
         }

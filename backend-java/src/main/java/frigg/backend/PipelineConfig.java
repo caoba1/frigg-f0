@@ -54,6 +54,19 @@ public final class PipelineConfig {
      *  frame. Only meaningful when {@link #simulateDeadAnalyzer} is on. */
     public final int analyzerDeathAfterFrames;
 
+    /** The Vigilante's silence threshold, in seconds: if the AP (the
+     *  Audio Processor) returns no result for longer than this while work
+     *  is in progress or pending, the {@link Vigilante} declares the AP
+     *  dead — once, in the log, naming the frame it died on — and every
+     *  dummy the OQ emits from then on carries the {@code "apDead"} mark.
+     *  The default is derived as three times the OQ frame timeout: the
+     *  OQ's own per-frame timers get their full say first (several frames
+     *  can time out and be answered with dummies, governed by the WARTER
+     *  delay rule, before anyone calls the AP dead), and a merely slow AP
+     *  — whose results keep arriving inside this window — is never
+     *  declared. Set explicitly via VIGILANTE_TIMEOUT_SECONDS. */
+    public final double vigilanteTimeoutSeconds;
+
     public PipelineConfig(double oqFrameTimeoutSeconds, int warterPoolMax, int nfpFramesPast,
                           double energyThreshold, int minPitchHz, int maxPitchHz,
                           int port, int maxAudioSizeMb) {
@@ -65,6 +78,17 @@ public final class PipelineConfig {
                           double energyThreshold, int minPitchHz, int maxPitchHz,
                           int port, int maxAudioSizeMb,
                           boolean simulateDeadAnalyzer, int analyzerDeathAfterFrames) {
+        this(oqFrameTimeoutSeconds, warterPoolMax, nfpFramesPast, energyThreshold,
+                minPitchHz, maxPitchHz, port, maxAudioSizeMb,
+                simulateDeadAnalyzer, analyzerDeathAfterFrames,
+                3.0 * oqFrameTimeoutSeconds);
+    }
+
+    public PipelineConfig(double oqFrameTimeoutSeconds, int warterPoolMax, int nfpFramesPast,
+                          double energyThreshold, int minPitchHz, int maxPitchHz,
+                          int port, int maxAudioSizeMb,
+                          boolean simulateDeadAnalyzer, int analyzerDeathAfterFrames,
+                          double vigilanteTimeoutSeconds) {
         if (oqFrameTimeoutSeconds <= 0) {
             throw new IllegalArgumentException("oqFrameTimeoutSeconds must be > 0");
         }
@@ -77,6 +101,9 @@ public final class PipelineConfig {
         if (analyzerDeathAfterFrames < 0) {
             throw new IllegalArgumentException("analyzerDeathAfterFrames must be >= 0");
         }
+        if (vigilanteTimeoutSeconds <= 0) {
+            throw new IllegalArgumentException("vigilanteTimeoutSeconds must be > 0");
+        }
         this.oqFrameTimeoutSeconds = oqFrameTimeoutSeconds;
         this.warterPoolMax = warterPoolMax;
         this.nfpFramesPast = nfpFramesPast;
@@ -87,12 +114,14 @@ public final class PipelineConfig {
         this.maxAudioSizeMb = maxAudioSizeMb;
         this.simulateDeadAnalyzer = simulateDeadAnalyzer;
         this.analyzerDeathAfterFrames = analyzerDeathAfterFrames;
+        this.vigilanteTimeoutSeconds = vigilanteTimeoutSeconds;
     }
 
     /** Configuration from the environment, with the documented defaults. */
     public static PipelineConfig fromEnvironment() {
+        double oqTimeoutSeconds = envDouble("OQ_FRAME_TIMEOUT_SECONDS", 2.0);
         return new PipelineConfig(
-                envDouble("OQ_FRAME_TIMEOUT_SECONDS", 2.0),
+                oqTimeoutSeconds,
                 envInt("WARTER_POOL_MAX", 64),
                 envInt("NFP_FRAMES_PAST", 6),
                 envDouble("ENERGY_THRESHOLD", 0.02),
@@ -101,7 +130,8 @@ public final class PipelineConfig {
                 envInt("FLASK_PORT", 8080),
                 envInt("MAX_AUDIO_SIZE_MB", 10),
                 envBool("SIMULAR_ANALIZADOR_MUERTO", false),
-                envInt("SIMULAR_MUERTE_TRAS_FRAMES", 0));
+                envInt("SIMULAR_MUERTE_TRAS_FRAMES", 0),
+                envDouble("VIGILANTE_TIMEOUT_SECONDS", 3.0 * oqTimeoutSeconds));
     }
 
     private static boolean envBool(String name, boolean fallback) {

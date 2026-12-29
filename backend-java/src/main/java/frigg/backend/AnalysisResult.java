@@ -10,14 +10,14 @@ package frigg.backend;
  * which the frontend depends on:
  * {"pitchHz": number|null, "energy": number, "harmonicEnergy": number,
  *  "detected": boolean, "series": PitchSeries, "error"?: string,
- *  "dummy"?: true}. The top-level pitchHz/detected are the ACF-AMDF-HE series
- * ("aa": AA for short, Carlos's house estimator — his definitive name
- * for the chain, 2026-12-29); "series" is additive (2026-12-29) and
- * carries all three point sets the frontend history shows. The flat fields
- * "pitchAaHz" / "pitchYinHz" / "pitchPeakHz" (number|null, round 2)
- * mirror the three sets at the top level of the result: the frontend
- * (PR #7) reads exactly those names, so both shapes are served and the
- * frontend does not have to change.
+ *  "dummy"?: true, "apDead"?: true}. The top-level pitchHz/detected are
+ * the ACF-AMDF-HE series ("aa": AA for short, Carlos's house estimator —
+ * his definitive name for the chain, 2026-12-29); "series" is additive
+ * (2026-12-29) and carries all three point sets the frontend history
+ * shows. The flat fields "pitchAaHz" / "pitchYinHz" / "pitchPeakHz"
+ * (number|null, round 2) mirror the three sets at the top level of the
+ * result: the frontend (PR #7) reads exactly those names, so both shapes
+ * are served and the frontend does not have to change.
  */
 public final class AnalysisResult {
 
@@ -28,22 +28,46 @@ public final class AnalysisResult {
     public final String error;
     /** True only on the OQ's dummy payload; real results never set it. */
     public final boolean dummy;
+    /** The Vigilante's mark (Carlos's decision, 2026-12-29): true only on
+     *  a dummy the OQ emits AFTER the {@link Vigilante} has declared the
+     *  AP (Audio Processor) dead. Absent (false) on every real result and
+     *  on every dummy emitted before the declaration — a merely slow AP
+     *  never produces this mark; its late frames are governed by the
+     *  WARTER delay rule instead. The mark travels in this result itself,
+     *  in the same response as the dummy: there is no new channel. */
+    public final boolean apDead;
     /** The three pitch point sets; never null (NONE when unmeasured). */
     public final PitchSeries series;
 
     public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
                           boolean detected, String error, boolean dummy) {
-        this(pitchHz, energy, harmonicEnergy, detected, error, dummy, PitchSeries.NONE);
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy,
+                PitchSeries.NONE, false);
+    }
+
+    public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
+                          boolean detected, String error, boolean dummy,
+                          boolean apDead) {
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy,
+                PitchSeries.NONE, apDead);
     }
 
     public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
                           boolean detected, String error, boolean dummy, PitchSeries series) {
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy,
+                series, false);
+    }
+
+    public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
+                          boolean detected, String error, boolean dummy,
+                          PitchSeries series, boolean apDead) {
         this.pitchHz = pitchHz;
         this.energy = energy;
         this.harmonicEnergy = harmonicEnergy;
         this.detected = detected;
         this.error = error;
         this.dummy = dummy;
+        this.apDead = apDead;
         this.series = series;
     }
 
@@ -53,9 +77,15 @@ public final class AnalysisResult {
 
     /** The dummy payload the OQ emits for a frame whose result is late. */
     public static AnalysisResult dummy(double timeoutSeconds) {
+        return dummy(timeoutSeconds, false);
+    }
+
+    /** The dummy payload, with the Vigilante's mark when the AP's death
+     *  has already been declared at emission time. */
+    public static AnalysisResult dummy(double timeoutSeconds, boolean apDead) {
         return new AnalysisResult(null, 0.0, 0.0, false,
                 "dummy output: frame result did not arrive within "
-                        + timeoutSeconds + " s", true);
+                        + timeoutSeconds + " s", true, apDead);
     }
 
     /**
@@ -89,6 +119,9 @@ public final class AnalysisResult {
         }
         if (dummy) {
             sb.append(",\"dummy\":true");
+        }
+        if (apDead) {
+            sb.append(",\"apDead\":true");
         }
         sb.append('}');
         return sb.toString();
