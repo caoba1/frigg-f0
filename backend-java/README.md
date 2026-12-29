@@ -7,8 +7,30 @@ frontend already uses against the Python reference backend (`backend/`):
 
 ```
 POST /api/analyze_frame  {"frame_id": "file_frame_0", "data": "<base64 WAV>", "filetype": "audio/wav"}
--> 200 {"frame_id": "file_frame_0", "result": {"pitchHz": ..., "energy": ..., "harmonicEnergy": ..., "detected": ...}}
+-> 200 {"frame_id": "file_frame_0", "result": {"pitchHz": ..., "energy": ..., "harmonicEnergy": ..., "detected": ..., "series": {...}}}
 ```
+
+Every result also carries `"series"`: the three pitch point sets the
+frontend history shows (Carlos's frontend requirements, fourth round,
+2026-12-29). Each set is `{"pitchHz": number|null, "detected": boolean}`:
+
+- `"aa"` — ACF-AMDF-HE (AA for short), the house estimator chain
+  (autocorrelation, zero-crossing fallback). The top-level
+  `pitchHz`/`detected` are this set, unchanged.
+- `"yin"` — YIN (difference function + cumulative mean normalized
+  difference), implemented in pure Java; the Python reference only has
+  YIN inside aubio.
+- `"spectralPeaks"` — the strongest peak of the window's magnitude
+  spectrum; no counterpart exists in the Python reference.
+
+The frontend radio buttons `'peak' | 'yin' | 'rnd'` map to
+`spectralPeaks | yin | aa`. Dummy and error results carry the series
+block with all three sets null, so the shape never changes.
+
+The same three sets also travel as flat fields at the top level of the
+result — `"pitchAaHz"`, `"pitchYinHz"`, `"pitchPeakHz"`, each
+`number|null` — because the frontend reads exactly those names; both
+shapes are served, and an absent flat field would mean "not served".
 
 Errors mirror the Python backend: 400 for missing/invalid input, 413 for
 oversize payloads. The Python backend remains in the repo as the behavioral
