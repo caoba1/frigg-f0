@@ -6,7 +6,7 @@ import { useCallback, useRef, useState } from 'react';
 import { debugLog, traceEvent } from '../utils/debug';
 import { MAX_FRAMES_PER_SESSION, OQ_FRAME_TIMEOUT_MS } from '../config/processingConfig';
 import { DEFAULT_PITCH_MODE } from '../config/uiConfig';
-import type { FrameSlot } from '../types/analysis';
+import type { FrameSlot, PitchMethod } from '../types/analysis';
 
 // Frame pipeline state for the frontend, against the backend's AFB/OQ
 // architecture (see requisitos-frontend-20261229.md):
@@ -25,18 +25,36 @@ import type { FrameSlot } from '../types/analysis';
 // - A slot's state is final once resolved (RF-22): a late or duplicate
 //   output for an already-resolved sequence is noted in the debug log and
 //   discarded visually (RF-05, RF-21).
+// - A 'data' slot also keeps each pitch method's own estimate when the
+//   result carried one (fourth batch, req. 3): the three point sets live in
+//   the registry, and the radio selection only chooses which set is drawn
+//   in color — it never filters what is stored.
 
 export type FrameOutcome =
-  | { kind: 'data'; pitchHz: number | null; harmonicEnergy?: number }
-  | { kind: 'dummy' }
+  | {
+      kind: 'data';
+      pitchHz: number | null;
+      harmonicEnergy?: number;
+      // Per-method estimates carried by the same result, when the backend
+      // serves them (fourth batch, req. 3). Each is independent: a method
+      // with no estimate for this frame is simply absent here.
+      series?: { peak?: number; yin?: number; aa?: number };
+    }
+  // A dummy output. `apDead` carries the Vigilante's mark when the
+  // backend put it on this dummy's result: the AP has been declared dead
+  // (Carlos's decision, 2026-12-29). The frame's own fate is the same
+  // dummy either way — the mark is session health, not frame data.
+  | { kind: 'dummy'; apDead?: boolean }
   // The request itself failed. `httpStatus` present means the API answered
   // (so it is reachable); absent means a network-level failure.
   | { kind: 'error'; httpStatus?: number };
 
 // The single status light (Carlos, 2026-12-29): green = everything up to
 // date, needle in sync; yellow = waiting; blue = API available; red = no
-// API available. Derived in App from the registry + API reachability.
-export type SyncLight = 'insync' | 'waiting' | 'api' | 'noapi';
+// API available. 'apdead' is also red, but it means something else: the
+// API answered and its Vigilante declared the AP dead (2026-12-29).
+// Derived in App from the registry + API reachability + the mark latch.
+export type SyncLight = 'insync' | 'waiting' | 'api' | 'noapi' | 'apdead';
 
 function parseSeq(frameId: string): number | null {
   const m = /(\d+)$/.exec(frameId);
@@ -46,6 +64,11 @@ function parseSeq(frameId: string): number | null {
 export default function useCallManager() {
   const [frames, setFrames] = useState<FrameSlot[]>([]);
   const [apiAvailable, setApiAvailable] = useState<boolean | null>(null);
+  // The Vigilante's mark, latched for the session: once any dummy arrives
+  // carrying `apDead`, the AP is dead for the rest of the session (the
+  // backend's declaration is final — a dead AP does not come back), and
+  // App shows the red light and the honest status line while it stands.
+  const [apDead, setApDead] = useState(false);
   const framesRef = useRef<Map<number, FrameSlot>>(new Map());
   const timeoutHandlesRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -117,6 +140,14 @@ export default function useCallManager() {
       return;
     }
     setApiAvailable(true);
+    if (outcome.kind === 'dummy' && outcome.apDead) {
+      // The Vigilante's mark latches even if this particular slot was
+      // already final: the mark speaks of the AP's health, not of this
+      // frame's fate (which the discard rule below still governs).
+      setApDead(true);
+      debugLog('[callmanager] Vigilante mark received: the AP has been declared dead', { frameId, seq });
+      traceEvent({ kind: 'frame_ap_dead', seq });
+    }
     if (rec.state !== 'pending') {
       // RF-05 / RF-21 / RF-22: the slot is already final. A late real result
       // behind its dummy (or any duplicate output) never reopens it and
@@ -127,12 +158,25 @@ export default function useCallManager() {
     }
     clearTimer(seq);
     if (outcome.kind === 'dummy') {
-      framesRef.current.set(seq, { ...rec, state: 'dummy', pitchHz: undefined, harmonicEnergy: undefined });
-      traceEvent({ kind: 'frame_dummy', seq });
+      framesRef.current.set(seq, { ...rec, state: 'dummy', pitchHz: undefined, harmonicEnergy: undefined, pitchPeakHz: undefined, pitchYinHz: undefined, pitchAaHz: undefined });
+      traceEvent({ kind: 'frame_dummy', seq, apDead: outcome.apDead === true });
     } else {
       const valid = typeof outcome.pitchHz === 'number' && isFinite(outcome.pitchHz) && outcome.pitchHz > 0;
-      framesRef.current.set(seq, valid
-        ? { ...rec, state: 'data', pitchHz: outcome.pitchHz as number, harmonicEnergy: outcome.harmonicEnergy }
+      const series = outcome.series ?? {};
+      const hasSeries = typeof series.peak === 'number' || typeof series.yin === 'number' || typeof series.aa === 'number';
+      // A frame is 'data' when the result carries any pitch at all — the
+      // primary pitchHz or any single method's estimate; it is 'nodata'
+      // only when the backend answered and found no pitch by any method.
+      framesRef.current.set(seq, (valid || hasSeries)
+        ? {
+            ...rec,
+            state: 'data',
+            pitchHz: valid ? (outcome.pitchHz as number) : undefined,
+            harmonicEnergy: outcome.harmonicEnergy,
+            pitchPeakHz: series.peak,
+            pitchYinHz: series.yin,
+            pitchAaHz: series.aa,
+          }
         : { ...rec, state: 'nodata', pitchHz: undefined, harmonicEnergy: outcome.harmonicEnergy });
       traceEvent({ kind: 'frame_data', seq, pitchHz: valid ? outcome.pitchHz : null });
     }
@@ -144,10 +188,13 @@ export default function useCallManager() {
     timeoutHandlesRef.current.clear();
     framesRef.current.clear();
     setFrames([]);
+    setApDead(false);
   }, []);
 
-  // pitch mode state (peak | yin | rnd)
-  const [mode, setMode] = useState<'peak' | 'yin' | 'rnd'>(DEFAULT_PITCH_MODE);
+  // pitch mode state: which of the three point sets is the colored one
+  // (fourth batch, req. 3). Display selection only — every method's points
+  // are kept in the registry regardless of the selection.
+  const [mode, setMode] = useState<PitchMethod>(DEFAULT_PITCH_MODE);
 
-  return { frames, apiAvailable, registerRequest, resolveRequest, reset, mode, setMode };
+  return { frames, apiAvailable, apDead, registerRequest, resolveRequest, reset, mode, setMode };
 }

@@ -103,7 +103,9 @@ export const WAVEFORM_EMIT_INTERVAL_MS = 16; // App -> WaveformPanel onNeedleFra
 export const WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS = 50; // WaveformPanel's own default emitIntervalMs prop
 
 // ---- Default UI selections ---------------------------------------------------
-export const DEFAULT_PITCH_MODE: 'peak' | 'yin' | 'rnd' = 'yin';
+import type { PitchMethod } from '../types/analysis';
+
+export const DEFAULT_PITCH_MODE: PitchMethod = 'yin';
 
 // ---- Shared panel-header / radio-group styles -------------------------------
 // One style for both panels' headers and mode/view radio groups, so every

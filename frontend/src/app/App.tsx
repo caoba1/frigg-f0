@@ -12,7 +12,7 @@ import {debugLog} from '../utils/debug';
 import { traceEvent } from '../utils/debug';
 import useCallManager from '../components/CallManager';
 import type { SyncLight } from '../components/CallManager';
-import { FRAME_HOP_SEC } from '../config/processingConfig';
+import { FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { NEEDLE_SMOOTHING_TAU_MS, WAVEFORM_EMIT_INTERVAL_MS } from '../config/uiConfig';
 import { colors } from '../config/uiConfig';
 import { strings } from '../config/strings';
@@ -37,22 +37,34 @@ const App: React.FC = () => {
   const lastEmitRef = useRef<number | null>(null);
   const wsRef = React.useRef<any | null>(null);
 
-  const { frames, apiAvailable, registerRequest, resolveRequest, reset, mode: pitchMode, setMode: setPitchMode } = useCallManager();
+  const { frames, apiAvailable, apDead, registerRequest, resolveRequest, reset, mode: pitchMode, setMode: setPitchMode } = useCallManager();
 
   // The single status light (Carlos, 2026-12-29), derived from the frame
   // registry and API reachability: red when the API is unreachable, yellow
   // while the needle has reached a frame whose OQ output is still pending,
   // green when everything the needle has passed is resolved (needle in
-  // sync), blue when the API is available and nothing is in flight.
+  // sync), blue when the API is available and nothing is in flight. Red
+  // also when the Vigilante's mark has latched (apDead): the API answers,
+  // but the AP behind it has been declared dead — the light and the
+  // status line say so plainly while the mark stands (2026-12-29).
   const needleTimeSec = playbackFrame >= 0 ? playbackFrame * FRAME_HOP_SEC : -1;
-  const syncLight: SyncLight = apiAvailable === false
+  const syncLight: SyncLight = apDead
+    ? 'apdead'
+    : apiAvailable === false
     ? 'noapi'
     : (playbackFrame >= 0 && frames.some(f => f.state === 'pending' && f.timeSec <= needleTimeSec + 1e-9))
       ? 'waiting'
       : (frames.length > 0 || playbackFrame >= 0)
         ? 'insync'
         : 'api';
-  const hasGaps = frames.some(f => f.state === 'dummy');
+  // The end-of-playback line speaks of gaps when the registry holds a
+  // dummy (the OQ declared that frame lost) or a frame still pending that
+  // never resolved: at close, an eternal pending is also a hole in the
+  // story, and the closing line reuses the same existing gaps phrase for
+  // it (failure loop, recommendation (b), approved by Carlos 2026-12-29).
+  // This only feeds the closing line — the sync light's semantics are
+  // not touched.
+  const hasGaps = frames.some(f => f.state === 'dummy' || f.state === 'pending');
 
   // smoothing loop for needle fraction (exponential smoothing)
   useEffect(() => {
@@ -97,6 +109,25 @@ const App: React.FC = () => {
     lastEmitRef.current = frac;
     setNeedleFrac(frac);
   }, []);
+
+  // Needle seek (fourth batch, req. 1–2): the needle governs during
+  // playback. A needle move in EITHER panel lands here and moves the one
+  // master position: the local needle state snaps to the target at once,
+  // and the seek request goes to RecordButton, whose <audio> element is
+  // the clock — it applies the position and re-syncs WaveSurfer from it,
+  // so both panels' needles always read the same position. The target is
+  // clamped just short of the session end: landing exactly on it would
+  // trip the playback limit reset in RecordButton instead of seeking.
+  const [seekRequest, setSeekRequest] = useState<{ timeSec: number; nonce: number } | null>(null);
+  const seekNonceRef = useRef(0);
+  const handleSeek = React.useCallback((timeSec: number) => {
+    if (!isFinite(timeSec)) return;
+    const t = Math.max(0, Math.min(SESSION_DURATION_SEC - 0.01, timeSec));
+    forceNeedleReset(t / SESSION_DURATION_SEC);
+    setPlaybackFrame(t / FRAME_HOP_SEC);
+    seekNonceRef.current += 1;
+    setSeekRequest({ timeSec: t, nonce: seekNonceRef.current });
+  }, [forceNeedleReset]);
 
   // log playbackFrame changes for debugging
   React.useEffect(() => {
@@ -151,10 +182,12 @@ const App: React.FC = () => {
         resolveRequest={resolveRequest}
         syncLight={syncLight}
         hasGaps={hasGaps}
+        apDead={apDead}
         playbackUrl={playbackUrl}
         setPlaybackUrl={setPlaybackUrl}
         onPlaybackFrame={setPlaybackFrame} // updates
         onForceNeedleReset={forceNeedleReset}
+        seekRequest={seekRequest}
         onPlay={reset} // clear the pitch panel each time playback (re)starts
         // sync at "timeupdate" WaveSurfer's own cursor
         // playbackFrame (App state) is then passed down to both panels:
@@ -182,6 +215,7 @@ const App: React.FC = () => {
         playbackFrame={playbackFrame}
         onReady={(ws) => { wsRef.current = ws; debugLog('[App] WaveSurfer ready stored'); }}
         onNeedleFrac={(frac) => { rawNeedleRef.current = frac; }}   // raw emitter
+        onSeekRequest={handleSeek}
         emitIntervalMs={WAVEFORM_EMIT_INTERVAL_MS}
         showNeedle={true} />
       <PitchPanel
@@ -190,6 +224,7 @@ const App: React.FC = () => {
         needleFrac={needleFrac}    // <-- new
         pitchMode={pitchMode}
         setPitchMode={setPitchMode}
+        onSeek={handleSeek}
         showNeedle={true} />
       <ConfigPanel />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

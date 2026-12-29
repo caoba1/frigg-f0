@@ -31,9 +31,9 @@ export const strings = {
     groupLabel: 'Método:',
     modePeak: 'Pico espectral',
     modeYin: 'YIN',
-    modeOwn: 'Propio',
+    modeOwn: 'ACF-AMDF-HE',
     emptyNotice: 'El contorno de pitch aparecerá al reproducir',
-    canvasLabel: 'Contorno de pitch: frecuencia en hercios frente a tiempo, de 0 a 6 segundos',
+    canvasLabel: 'Contorno de pitch: frecuencia en hercios frente a tiempo, de 0 a 6 segundos. La aguja se puede mover pulsando o arrastrando sobre el gráfico.',
   },
 
   recordButton: {
@@ -56,11 +56,15 @@ export const strings = {
     statusDone: 'Reproducción terminada.',
     // Plain language, no error tone, no frame counts or pipeline jargon (RF-09).
     statusDoneWithGaps: 'Reproducción terminada. Faltan algunos datos en este tramo.',
+    // The Vigilante's mark has latched (Carlos, 2026-12-29): the backend
+    // declared the AP dead. Plain language, one line, no jargon (RF-09).
+    statusApDead: 'El análisis se ha detenido. Los tramos sin datos quedan en gris.',
     // Accessible labels for the single status light (Carlos, 2026-12-29).
     syncInSync: 'Todo actualizado',
     syncWaiting: 'Esperando datos',
     syncApiAvailable: 'Servicio de análisis disponible',
     syncNoApi: 'Sin conexión con el servicio de análisis',
+    syncApDead: 'Análisis detenido',
   },
 
   configPanel: {
