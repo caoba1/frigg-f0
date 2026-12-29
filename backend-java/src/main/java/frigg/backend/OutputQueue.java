@@ -29,6 +29,17 @@ import java.util.logging.Logger;
  * the late frame. When the frame finally arrives, its WARTER logs the
  * delay, discards it, and disintegrates. If the WARTER pool grows beyond
  * the configured maximum, all WARTERs disintegrate and the event is logged.
+ *
+ * Overflow reading (Carlos's decision, 2026-12-29): when the pool is full
+ * and one more WARTER would be launched, ALL WARTERs disintegrate —
+ * including the new one that triggered the overflow. The new WARTER does
+ * not enter the emptied pool; no WARTER survives an overflow.
+ *
+ * A dummy is only ever emitted at the emission pointer (or immediately for
+ * a detached slot, which no longer belongs to the ordered stream): if a
+ * blocked slot's timer expires before its turn comes, the slot is marked
+ * expired and its dummy goes out when the pointer reaches it. The strict
+ * output order therefore holds by construction, not by timer luck.
  */
 public final class OutputQueue {
 
@@ -45,6 +56,11 @@ public final class OutputQueue {
         final boolean detached;
         AnalysisResult result;     // set by deliver()
         boolean emitted;
+        /** True when the slot's timer expired while the slot was still
+         *  blocked behind the emission pointer: its dummy is due, and
+         *  goes out the moment the pointer reaches this slot (unless the
+         *  real result has arrived in the meantime). */
+        boolean expired;
         ScheduledFuture<?> timer;
 
         Slot(int seq, String frameId, long deadlineNanos, boolean detached) {
@@ -174,6 +190,14 @@ public final class OutputQueue {
             notifyLateDiscarded(seq);
             return;
         }
+        if (slot.result != null) {
+            // A second delivery for a frame that already has its result
+            // (e.g. a duplicated submission reprocessed): the first result
+            // wins, mirroring the tracker's first-arrival rule.
+            LOG.warning("OQ: duplicate result for seq=" + seq
+                    + "; keeping the first one");
+            return;
+        }
         slot.result = result;
         LOG.info("OQ: result received for seq=" + seq);
         afterResultLocked(slot);
@@ -200,24 +224,55 @@ public final class OutputQueue {
             if (slot == null || slot.emitted || slot.result != null) {
                 return;
             }
-            LOG.warning("OQ: frame seq=" + seq + " did not arrive within "
-                    + config.oqFrameTimeoutSeconds + " s — emitting DUMMY output "
-                    + "and launching a WARTER");
-            emitLocked(new OutputEnvelope(slot.frameId, seq,
-                    AnalysisResult.dummy(config.oqFrameTimeoutSeconds), true));
-            slot.emitted = true;
-            if (seq == nextEmitSeq) {
-                nextEmitSeq++;
+            if (!slot.detached && nextEmitSeq != null && seq != nextEmitSeq) {
+                // Blocked behind the emission pointer: the dummy must not
+                // jump the queue (outputs leave strictly in sequence
+                // order), and the pointer must never step onto an already
+                // emitted slot. Mark the slot expired; tryEmitLocked emits
+                // its dummy the moment its turn comes.
+                slot.expired = true;
+                LOG.warning("OQ: frame seq=" + seq + " did not arrive within "
+                        + config.oqFrameTimeoutSeconds + " s — its DUMMY output "
+                        + "is due and will go out when the emission pointer "
+                        + "reaches it");
+                return;
             }
-            spawnWarterLocked(seq, slot.deadlineNanos);
+            emitDummyLocked(slot);
             tryEmitLocked();
         }
+    }
+
+    /** Emits the marked dummy for a slot whose result never came, advances
+     *  the emission pointer if the slot was at it, and launches its WARTER. */
+    private void emitDummyLocked(Slot slot) {
+        LOG.warning("OQ: frame seq=" + slot.seq + " did not arrive within "
+                + config.oqFrameTimeoutSeconds + " s — emitting DUMMY output "
+                + "and launching a WARTER");
+        emitLocked(new OutputEnvelope(slot.frameId, slot.seq,
+                AnalysisResult.dummy(config.oqFrameTimeoutSeconds), true));
+        slot.emitted = true;
+        if (nextEmitSeq != null && slot.seq == nextEmitSeq) {
+            nextEmitSeq++;
+        }
+        spawnWarterLocked(slot.seq, slot.deadlineNanos);
     }
 
     private void tryEmitLocked() {
         while (nextEmitSeq != null) {
             Slot slot = slots.get(nextEmitSeq);
-            if (slot == null || slot.emitted || slot.result == null) {
+            if (slot == null) {
+                return;
+            }
+            if (slot.emitted) {
+                // Defensive: the pointer never rests on an emitted slot.
+                nextEmitSeq++;
+                continue;
+            }
+            if (slot.result == null) {
+                if (slot.expired) {
+                    emitDummyLocked(slot);
+                    continue;
+                }
                 return;
             }
             if (slot.timer != null) {
@@ -251,13 +306,20 @@ public final class OutputQueue {
 
     private void spawnWarterLocked(int seq, long deadlineNanos) {
         if (warterPool.size() >= config.warterPoolMax) {
+            // Carlos's decision (2026-12-29): on overflow ALL WARTERs
+            // disintegrate, including the new one that triggered the
+            // overflow — it does not enter the emptied pool, and no WARTER
+            // survives. The late frame, if it ever arrives, will find no
+            // WARTER waiting and be discarded by deliver().
             LOG.warning("OQ: WARTER pool overflow — pool reached its maximum of "
                     + config.warterPoolMax + "; disintegrating ALL "
-                    + warterPool.size() + " WARTERs");
+                    + warterPool.size() + " WARTERs, and the new WARTER for seq="
+                    + seq + " disintegrates with them (none survives)");
             for (Warter warter : warterPool.values()) {
                 warter.disintegrate();
             }
             warterPool.clear();
+            return;
         }
         Warter warter = new Warter(seq, deadlineNanos, () -> {
             synchronized (OutputQueue.this) {
@@ -270,7 +332,10 @@ public final class OutputQueue {
                 + warterPool.size() + ")");
     }
 
-    /** All outputs emitted so far, in emission (sequence) order. */
+    /** All outputs emitted so far, in emission order. The ordered stream
+     *  leaves strictly in sequence order; a detached output (a frame that
+     *  arrived after the pointer had passed its seq) is appended when it
+     *  is emitted, outside that order. */
     public synchronized List<OutputEnvelope> emitted() {
         return new ArrayList<>(emitted);
     }

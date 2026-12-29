@@ -6,14 +6,22 @@ package frigg.backend;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,6 +54,13 @@ class FramePipelineTest {
             List<Integer> emittedSeqs = pipeline.oq().emitted().stream()
                     .map(OutputEnvelope::seq).toList();
             assertEquals(List.of(0, 1, 2, 3, 4), emittedSeqs);
+            // Every emitted envelope carries its frame's identity: the OQ
+            // is told about the frame before it is enqueued, so a fast
+            // processor can never produce an anonymous (frameId-less)
+            // parked output.
+            for (OutputEnvelope envelope : pipeline.oq().emitted()) {
+                assertEquals("file_frame_" + envelope.seq(), envelope.frameId());
+            }
             // After processing, the frames' arrival signals are closed.
             // This test collected every output by awaiting its handle —
             // acting as the drawer — so the frames' state is DRAWN.
@@ -189,6 +204,76 @@ class FramePipelineTest {
             assertFalse(pipeline.oq().drawerSync().isWaitingForDrawer(0));
             assertTrue(pipeline.oq().drawerSync().isCollected(0));
             assertEquals(FrameState.DRAWN, pipeline.tracker().get(0).state());
+        } finally {
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void duplicateSubmissionIsNotProcessedTwiceAndKeepsItsEmittedState()
+            throws InterruptedException {
+        AtomicInteger analyses = new AtomicInteger();
+        FrameAnalyzer counting = (data, filetype) -> {
+            analyses.incrementAndGet();
+            return new AnalysisResult((double) data[0], data[0], 0.5, true, null, false);
+        };
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), counting);
+        pipeline.start();
+        try {
+            FramePipeline.OutputHandle first = pipeline.submit("file_frame_0",
+                    new byte[]{0}, "audio/wav");
+            FramePipeline.OutputHandle duplicate = pipeline.submit("file_frame_0",
+                    new byte[]{0}, "audio/wav");
+
+            OutputEnvelope out1 = first.await(5000);
+            OutputEnvelope out2 = duplicate.await(5000);
+            assertNotNull(out1);
+            assertSame(out1, out2,
+                    "the duplicate's handle resolves with the first frame's output");
+            assertEquals(1, analyses.get(),
+                    "a duplicate frame must not be analyzed a second time");
+            assertEquals(1, pipeline.oq().emitted().size());
+            // Regression: the reprocessed duplicate used to reach the OQ as
+            // a "late" result and overwrite the frame's state with
+            // DISCARDED_LATE. The frame emitted and was drawn; that is its
+            // final state.
+            assertEquals(FrameState.DRAWN, pipeline.tracker().get(0).state());
+        } finally {
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void concurrentSubmissionsKeepArrivalOrderInTheBuffer() throws Exception {
+        // The pipeline is not started, so the AFB accumulates and its order
+        // is observable: it must be the tracker's arrival order even when
+        // many threads submit at once (submission is atomic).
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), echoAnalyzer());
+        try {
+            int frames = 24;
+            List<Integer> shuffled = new ArrayList<>();
+            for (int i = 0; i < frames; i++) {
+                shuffled.add(i);
+            }
+            Collections.shuffle(shuffled, new Random(42));
+            ExecutorService pool = Executors.newFixedThreadPool(6);
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<?>> futures = new ArrayList<>();
+            for (int seq : shuffled) {
+                futures.add(pool.submit(() -> {
+                    go.await();
+                    pipeline.submit("file_frame_" + seq,
+                            new byte[]{(byte) seq}, "audio/wav");
+                    return null;
+                }));
+            }
+            go.countDown();
+            for (Future<?> future : futures) {
+                future.get(10, TimeUnit.SECONDS);
+            }
+            pool.shutdown();
+            assertEquals(pipeline.tracker().arrivalOrder(), pipeline.afb().peekSeqs(),
+                    "the AFB must hand frames over in their true arrival order");
         } finally {
             pipeline.stop();
         }

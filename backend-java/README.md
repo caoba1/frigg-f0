@@ -35,7 +35,9 @@ Every frame travels: **SequenceTracker → AFB → processor → OQ → output**
 - **WARTER** — waits for one late frame. When it arrives, the WARTER logs
   how long it was delayed, discards it, and disintegrates. If the WARTER
   pool exceeds `WARTER_POOL_MAX`, all WARTERs disintegrate and the event is
-  logged.
+  logged — including the new WARTER that triggered the overflow, which
+  does not enter the emptied pool; no WARTER survives an overflow
+  (Carlos's decision, 2026-12-29).
 - **Processor context** — while processing, a processor knows its present
   frame, whether the future block (next frame) has arrived, and can access
   any frame up to **NFP** frames into the past.

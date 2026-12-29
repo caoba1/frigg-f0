@@ -135,20 +135,40 @@ public final class FramePipeline {
      * Submits a frame to the pipeline and returns a handle for its output.
      * The frame is sequenced, stored in the AFB, and the arrival signal
      * opens (which tells the OQ the frame is waiting for output).
+     *
+     * The whole submission is atomic: registration, gap slots and the AFB
+     * enqueue happen as one step, so concurrent submitters can never
+     * invert the AFB's order against the tracker's arrival order — the
+     * AFB hands frames to the processor in their true order of arrival.
+     *
+     * A duplicate submission (same frame_id) is not enqueued or processed
+     * a second time: the first arrival is the one that counts, and the
+     * returned handle resolves with that frame's output.
      */
-    public OutputHandle submit(String frameId, byte[] data, String filetype) {
+    public synchronized OutputHandle submit(String frameId, byte[] data, String filetype) {
         SequenceTracker.Registration registration = tracker.register(frameId, data, filetype);
         FrameRecord record = registration.record();
+        // The handle is the drawer-side wait for this frame's output: if the
+        // OQ already emitted it (a very late duplicate), the DrawerSync
+        // rendezvous returns it immediately.
+        OutputHandle handle = new OutputHandle(record.seq(), oq.drawerSync());
+        if (registration.duplicate()) {
+            LOG.info("FramePipeline: duplicate submission of frame_id=" + frameId
+                    + " (seq=" + record.seq() + "); not enqueued again");
+            return handle;
+        }
         history.add(record);
         // Slots for frames this arrival reveals as missing, so output order
         // can advance past them (dummy + WARTER) instead of stalling.
         for (int gapSeq : registration.newGaps()) {
             oq.expectGap(gapSeq);
         }
-        // The handle is the drawer-side wait for this frame's output: if the
-        // OQ already emitted it (a very late duplicate), the DrawerSync
-        // rendezvous returns it immediately.
-        OutputHandle handle = new OutputHandle(record.seq(), oq.drawerSync());
+        // The OQ is told now, before the frame is enqueued: a fast
+        // processor can then never deliver a result before the frame's
+        // slot exists with its identity (the AFB's arrival signal fires
+        // the same expectation again when the frame is stored, and the
+        // OQ deduplicates it).
+        oq.expect(record);
         afb.put(record);
         return handle;
     }

@@ -11,6 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Specification point 4: the OQ, its timers, dummies and WARTERs. */
@@ -103,18 +104,98 @@ class OutputQueueTest {
             Warter second = oq.warterFor(1);
 
             oq.expect(record(tracker, 2));
-            assertTrue(TestSupport.awaitTrue(() -> oq.warterFor(2) != null, 3000),
-                    "the third timeout should spawn its WARTER into the emptied pool");
-
+            // Carlos's decision (2026-12-29): on overflow ALL WARTERs
+            // disintegrate, including the new one that triggered it — it
+            // does not enter the emptied pool and none survives. Frame 2's
+            // dummy still goes out; only its WARTER is gone.
+            assertTrue(TestSupport.awaitTrue(() -> oq.emitted().size() == 3, 3000),
+                    "the third frame's dummy should still be emitted");
             assertTrue(TestSupport.awaitTrue(first::hasCompleted, 3000));
             assertTrue(TestSupport.awaitTrue(second::hasCompleted, 3000));
             assertTrue(first.isDisintegrated() && second.isDisintegrated(),
                     "the overflow must disintegrate all previous WARTERs");
-            assertEquals(1, oq.warterPoolSize());
+            assertEquals(0, oq.warterPoolSize(),
+                    "no WARTER survives an overflow, not even the new one");
+            assertNull(oq.warterFor(2),
+                    "the WARTER that triggered the overflow must not survive it");
             assertTrue(logs.anyMessageContains("WARTER pool overflow"),
                     "the overflow must be written to the log");
+
+            // Frame 2's late result now finds no WARTER: it is discarded
+            // and never emitted.
+            oq.deliver(2, realResult(2.0));
+            assertEquals(3, oq.emitted().size());
             oq.shutdown();
         }
+    }
+
+    @Test
+    void blockedSlotTimeoutDefersItsDummyUntilThePointerReachesIt() throws Exception {
+        OutputQueue oq = new OutputQueue(TestSupport.config(30.0, 64));
+        SequenceTracker tracker = new SequenceTracker();
+        oq.expect(record(tracker, 5));
+        oq.expect(record(tracker, 6));
+
+        // Frame 6's timer expires while 5 is still unresolved — the
+        // interleaving a delayed timer thread could produce. The dummy
+        // must not jump the queue, and the pointer must never land on an
+        // already emitted slot.
+        fireTimeout(oq, 6);
+        assertEquals(0, oq.emitted().size(),
+                "a blocked slot's dummy must wait for its turn");
+        assertNull(oq.warterFor(6), "no WARTER before the dummy goes out");
+
+        oq.deliver(5, realResult(5.0));
+        assertEquals(List.of(5, 6), seqs(oq.emitted()),
+                "5's real output, then 6's due dummy, in sequence order");
+        assertFalse(oq.emitted().get(0).dummy());
+        assertTrue(oq.emitted().get(1).dummy());
+        assertNotNull(oq.warterFor(6),
+                "the deferred dummy still launches its WARTER");
+        oq.shutdown();
+    }
+
+    @Test
+    void blockedSlotResultArrivingBeforeItsTurnBeatsTheDeferredDummy() throws Exception {
+        OutputQueue oq = new OutputQueue(TestSupport.config(30.0, 64));
+        SequenceTracker tracker = new SequenceTracker();
+        oq.expect(record(tracker, 5));
+        oq.expect(record(tracker, 6));
+
+        fireTimeout(oq, 6); // 6's timer expires while it is blocked behind 5
+        oq.deliver(6, realResult(6.0)); // but its result is here before its turn
+        assertEquals(0, oq.emitted().size());
+
+        oq.deliver(5, realResult(5.0));
+        assertEquals(List.of(5, 6), seqs(oq.emitted()));
+        assertTrue(oq.emitted().stream().noneMatch(OutputEnvelope::dummy),
+                "a result that arrived before its turn goes out, not a dummy");
+        assertNull(oq.warterFor(6), "no WARTER for a frame that made it");
+        oq.shutdown();
+    }
+
+    @Test
+    void duplicateDeliveryKeepsTheFirstResult() {
+        OutputQueue oq = new OutputQueue(TestSupport.config(30.0, 64));
+        SequenceTracker tracker = new SequenceTracker();
+        oq.expect(record(tracker, 0));
+        oq.expect(record(tracker, 1));
+        oq.deliver(1, realResult(1.0));
+        oq.deliver(1, realResult(9.0)); // duplicate: the first result wins
+        oq.deliver(0, realResult(0.0));
+        assertEquals(List.of(0, 1), seqs(oq.emitted()));
+        assertEquals(1.0, oq.emitted().get(1).result().energy,
+                "the first delivered result is the one that goes out");
+        oq.shutdown();
+    }
+
+    /** Fires a slot's timer callback directly, in whatever order the test
+     *  needs — the real timer thread's execution order is not controllable
+     *  from outside, and the OQ must be correct under any of them. */
+    private static void fireTimeout(OutputQueue oq, int seq) throws Exception {
+        var method = OutputQueue.class.getDeclaredMethod("onTimeout", int.class);
+        method.setAccessible(true);
+        method.invoke(oq, seq);
     }
 
     @Test

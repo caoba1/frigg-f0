@@ -19,8 +19,9 @@ public final class PipelineConfig {
     public final double oqFrameTimeoutSeconds;
 
     /** Maximum WARTERs waiting on late frames at once. If spawning one more
-     *  would exceed this, the whole pool disintegrates (and logs it).
-     *  Default 64. */
+     *  would exceed this, the whole pool disintegrates (and logs it) —
+     *  including the new WARTER that triggered the overflow, which does
+     *  not survive either (Carlos's decision, 2026-12-29). Default 64. */
     public final int warterPoolMax;
 
     /** NFP ("number frames past"): how many frames into the past a processor

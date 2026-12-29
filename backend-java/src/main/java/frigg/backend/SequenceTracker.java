@@ -23,8 +23,11 @@ public final class SequenceTracker {
 
     private static final Logger LOG = Logger.getLogger(SequenceTracker.class.getName());
 
-    /** Result of registering a frame: the record and any newly seen gaps. */
-    public record Registration(FrameRecord record, List<Integer> newGaps) {
+    /** Result of registering a frame: the record, any newly seen gaps, and
+     *  whether this arrival was a duplicate of an already registered frame
+     *  (in which case the record is the first arrival's, and the frame
+     *  must not be enqueued or processed a second time). */
+    public record Registration(FrameRecord record, List<Integer> newGaps, boolean duplicate) {
     }
 
     private final Map<Integer, FrameRecord> records = new HashMap<>();
@@ -86,7 +89,7 @@ public final class SequenceTracker {
         if (existing != null) {
             LOG.warning("SequenceTracker: duplicate frame seq=" + seq + " (frame_id="
                     + frameId + "); keeping the first arrival");
-            return new Registration(existing, newGaps);
+            return new Registration(existing, newGaps, true);
         }
 
         FrameRecord record = new FrameRecord(seq, frameId, data, filetype,
@@ -101,7 +104,7 @@ public final class SequenceTracker {
         lowestSeq = (lowestSeq == null) ? seq : Math.min(lowestSeq, seq);
         LOG.info("SequenceTracker: frame arrived seq=" + seq + " frame_id=" + frameId
                 + " arrival_index=" + record.arrivalIndex());
-        return new Registration(record, newGaps);
+        return new Registration(record, newGaps, false);
     }
 
     public synchronized FrameRecord get(int seq) {
