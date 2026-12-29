@@ -122,6 +122,33 @@ class PitchSeriesTest {
     }
 
     @Test
+    void flatFieldsMirrorTheSeriesInTheJson() {
+        // The frontend (PR #7) reads the three series as flat fields inside
+        // the result, with exactly these names; absent means "not served".
+        // This backend serves them, always present, number|null.
+        AnalysisResult result = analyzer.analyze(wavSine(44100, 440, 0.5, 0.5), "audio/wav");
+        String json = result.toJson();
+        assertTrue(json.contains("\"pitchOwnHz\":" + result.series.own.pitchHz), json);
+        assertTrue(json.contains("\"pitchYinHz\":" + result.series.yin.pitchHz), json);
+        assertTrue(json.contains("\"pitchPeakHz\":" + result.series.spectralPeaks.pitchHz), json);
+        // The nested block stays: both shapes are served.
+        assertTrue(json.contains("\"series\":{\"own\":{\"pitchHz\":"), json);
+    }
+
+    @Test
+    void flatFieldsAreNullWhenNothingIsDetected() {
+        String silence = analyzer.analyze(wavSine(44100, 0, 0.5, 0.5), "audio/wav").toJson();
+        assertTrue(silence.contains(
+                "\"pitchOwnHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), silence);
+        String dummy = AnalysisResult.dummy(2.0).toJson();
+        assertTrue(dummy.contains(
+                "\"pitchOwnHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), dummy);
+        String error = AnalysisResult.error("boom").toJson();
+        assertTrue(error.contains(
+                "\"pitchOwnHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), error);
+    }
+
+    @Test
     void dummyAndErrorResultsKeepTheSeriesShape() {
         String dummy = AnalysisResult.dummy(2.0).toJson();
         assertTrue(dummy.contains("\"dummy\":true"), dummy);

@@ -26,6 +26,11 @@ The frontend radio buttons `'peak' | 'yin' | 'rnd'` map to
 `spectralPeaks | yin | own`. Dummy and error results carry the series
 block with all three sets null, so the shape never changes.
 
+The same three sets also travel as flat fields at the top level of the
+result — `"pitchOwnHz"`, `"pitchYinHz"`, `"pitchPeakHz"`, each
+`number|null` — because the frontend reads exactly those names; both
+shapes are served, and an absent flat field would mean "not served".
+
 Errors mirror the Python backend: 400 for missing/invalid input, 413 for
 oversize payloads. The Python backend remains in the repo as the behavioral
 reference; this backend reimplements it in Java with the AFB/OQ pipeline

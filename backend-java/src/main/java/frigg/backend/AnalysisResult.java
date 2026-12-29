@@ -12,7 +12,11 @@ package frigg.backend;
  *  "detected": boolean, "series": PitchSeries, "error"?: string,
  *  "dummy"?: true}. The top-level pitchHz/detected are the "own" series
  * (autocorrelation chain); "series" is additive (2026-12-29) and carries
- * all three point sets the frontend history shows.
+ * all three point sets the frontend history shows. The flat fields
+ * "pitchOwnHz" / "pitchYinHz" / "pitchPeakHz" (number|null, round 2)
+ * mirror the three sets at the top level of the result: the frontend
+ * (PR #7) reads exactly those names, so both shapes are served and the
+ * frontend does not have to change.
  */
 public final class AnalysisResult {
 
@@ -76,6 +80,9 @@ public final class AnalysisResult {
         sb.append(",\"harmonicEnergy\":").append(Double.toString(harmonicEnergy));
         sb.append(",\"detected\":").append(detected);
         sb.append(",\"series\":").append(series.toJson());
+        sb.append(",\"pitchOwnHz\":").append(nullable(series.own.pitchHz));
+        sb.append(",\"pitchYinHz\":").append(nullable(series.yin.pitchHz));
+        sb.append(",\"pitchPeakHz\":").append(nullable(series.spectralPeaks.pitchHz));
         if (error != null) {
             sb.append(",\"error\":").append(MiniJson.quote(error));
         }
@@ -84,5 +91,9 @@ public final class AnalysisResult {
         }
         sb.append('}');
         return sb.toString();
+    }
+
+    private static String nullable(Double value) {
+        return value == null ? "null" : Double.toString(value);
     }
 }
