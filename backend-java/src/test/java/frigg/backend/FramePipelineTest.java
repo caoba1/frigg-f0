@@ -144,6 +144,69 @@ class FramePipelineTest {
     }
 
     @Test
+    void queuedFramesWhoseDummyWentOutAreDrainedAndNeverAnalyzed()
+            throws InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        FrameAnalyzer blocking = (data, filetype) -> {
+            calls.incrementAndGet();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new AnalysisResult(7.0, 7.0, 0.5, true, null, false);
+        };
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(0.3, 64), blocking);
+        pipeline.start();
+        try {
+            FramePipeline.OutputHandle handle0 = pipeline.submit("file_frame_0",
+                    new byte[]{0}, "audio/wav");
+            FramePipeline.OutputHandle handle1 = pipeline.submit("file_frame_1",
+                    new byte[]{1}, "audio/wav");
+            FramePipeline.OutputHandle handle2 = pipeline.submit("file_frame_2",
+                    new byte[]{2}, "audio/wav");
+            // All three slots time out behind the stuck first frame: the
+            // dummies go out in order while frames 1 and 2 still sit in
+            // the AFB.
+            OutputEnvelope out0 = handle0.await(5000);
+            OutputEnvelope out1 = handle1.await(5000);
+            OutputEnvelope out2 = handle2.await(5000);
+            assertNotNull(out0);
+            assertNotNull(out1);
+            assertNotNull(out2);
+            assertTrue(out0.dummy() && out1.dummy() && out2.dummy());
+            // Carlos's drain rule (2026-12-29): frames 1 and 2 left the
+            // buffer when their dummies went out — the processor never
+            // spends work on results that only exist to be discarded.
+            assertEquals(0, pipeline.afb().size(),
+                    "the queued frames are drained once their dummies are out");
+            assertEquals(1, calls.get(),
+                    "only the frame in the processor's hands is ever analyzed");
+            // The frame in the processor's hands is untouched by the
+            // drain: when it finally finishes, its WARTER still takes the
+            // late result, measures the delay and discards it, as always.
+            Warter warter0 = pipeline.oq().warterFor(0);
+            assertNotNull(warter0);
+            release.countDown();
+            assertTrue(warter0.awaitFinished(5000), "the WARTER should finish it");
+            assertNotNull(warter0.delaySeconds(), "the WARTER must log the delay");
+            assertEquals(FrameState.DISCARDED_LATE, pipeline.tracker().get(0).state());
+            assertEquals(1, calls.get(),
+                    "the drained frames are never analyzed, not even afterwards");
+            // The drained frames' WARTERs simply never see their frame:
+            // the same governed end as under a dead analyzer.
+            assertNotNull(pipeline.oq().warterFor(1));
+            assertFalse(pipeline.oq().warterFor(1).hasCompleted());
+            assertNotNull(pipeline.oq().warterFor(2));
+            assertFalse(pipeline.oq().warterFor(2).hasCompleted());
+        } finally {
+            release.countDown();
+            pipeline.stop();
+        }
+    }
+
+    @Test
     void processorContextSeesPresentPastAndFuture() throws InterruptedException {
         CountDownLatch firstFrameGate = new CountDownLatch(1);
         AtomicReference<ProcessorContext> contextOfFrame1 = new AtomicReference<>();

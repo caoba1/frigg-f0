@@ -14,6 +14,15 @@ import java.util.logging.Logger;
  * The AFB (Analysis Frame Buffer): the FIFO queue of frames awaiting
  * processing (specification point 2). Frames are stored in arrival order
  * and taken out one by one, in their true order.
+ *
+ * One way out besides the processor's {@link #take(long)}: the dummy
+ * drain. A frame whose OQ slot has already resolved as dummy — its
+ * output fate is definitive and its late discard is already governed by
+ * the WARTER the OQ launched for it — does not need to keep occupying
+ * the buffer (Carlos's rule, 2026-12-29, closing finding H2 of the
+ * dead-analyzer loop): {@link #remove(int)} takes it out, bytes and all,
+ * so under a sustained analyzer death the buffer holds only frames whose
+ * fate is still open, never the whole session.
  */
 public final class AnalysisFrameBuffer {
 
@@ -55,6 +64,27 @@ public final class AnalysisFrameBuffer {
             FrameRecord record = queue.removeFirst();
             LOG.info("AFB: frame dequeued seq=" + record.seq() + " (depth=" + queue.size() + ")");
             return record;
+        }
+    }
+
+    /**
+     * Takes the buffered frame with the given seq out of the buffer
+     * without processing it (the dummy drain — see the class comment).
+     * Only a frame still waiting here can be drained: a frame the
+     * processor already took is in its hands, not in the buffer, and its
+     * late result still travels the WARTER path as always. Returns true
+     * when a frame was actually removed.
+     */
+    public boolean remove(int seq) {
+        synchronized (this) {
+            boolean removed = queue.removeIf(record -> record.seq() == seq);
+            if (removed) {
+                LOG.info("AFB: frame drained seq=" + seq
+                        + " — its slot already resolved as dummy and its "
+                        + "late discard is governed by its WARTER; it no "
+                        + "longer occupies the buffer (depth=" + queue.size() + ")");
+            }
+            return removed;
         }
     }
 

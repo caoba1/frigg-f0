@@ -24,7 +24,11 @@ Every frame travels: **SequenceTracker → AFB → processor → OQ → output**
   can be located: whether it arrived, what precedes/follows it, and which
   sequence numbers are missing (gaps).
 - **AFB (Analysis Frame Buffer)** — a FIFO queue. Frames are processed one
-  by one, in their true order.
+  by one, in their true order. A frame whose OQ slot has already resolved
+  as dummy — its fate is definitive and its late discard is governed by
+  its WARTER — is drained from the buffer instead of occupying it for the
+  rest of the session (Carlos's rule, 2026-12-29), so under a sustained
+  analyzer death the buffer holds only frames whose fate is still open.
 - **Arrival signal** — opens when a frame arrives and has not been
   processed yet; closes when processing finishes. The OQ subscribes to it.
 - **OQ (Output Queue)** — receives the arrival signal (the frame now waits
@@ -81,6 +85,8 @@ Names and defaults mirror the Python backend's config files.
 | `OQ_FRAME_TIMEOUT_SECONDS` | `2.0` | OQ timer per frame before a dummy goes out |
 | `WARTER_POOL_MAX` | `64` | WARTER pool size; overflow disintegrates the whole pool |
 | `NFP_FRAMES_PAST` | `6` | Frames into the past a processor may look (set by Carlos, 2026-12-29) |
+| `SIMULAR_ANALIZADOR_MUERTO` | `false` | Fault injection: the analyzer dies as if by SIGSEGV and never produces results again, while frames keep arriving (Carlos's scenario, 2026-12-29) |
+| `SIMULAR_MUERTE_TRAS_FRAMES` | `0` | Fault-injection death point: frames analyzed normally before the analyzer dies (0 = dead from the first frame) |
 
 ## Build and run
 

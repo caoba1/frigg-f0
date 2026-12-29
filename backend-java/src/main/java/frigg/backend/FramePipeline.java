@@ -89,6 +89,17 @@ public final class FramePipeline {
             if (record != null) {
                 record.state(envelope.dummy() ? FrameState.TIMED_OUT : FrameState.EMITTED);
             }
+            if (envelope.dummy()) {
+                // Dummy drain (Carlos's rule, 2026-12-29, closing finding
+                // H2 of the dead-analyzer loop): this frame's output fate
+                // is now definitively the dummy, and the WARTER the OQ
+                // just launched governs its late discard — so if the
+                // frame is still waiting in the AFB it no longer needs to
+                // occupy it. A frame the processor already took is not in
+                // the buffer and is untouched: its late result still
+                // travels the WARTER path exactly as before.
+                afb.remove(envelope.seq());
+            }
         });
         oq.drawerSync().setOnCollected(seq -> {
             FrameRecord record = tracker.get(seq);
