@@ -46,7 +46,11 @@ Every frame travels: **SequenceTracker → AFB → processor → OQ → output**
   can be located: whether it arrived, what precedes/follows it, and which
   sequence numbers are missing (gaps).
 - **AFB (Analysis Frame Buffer)** — a FIFO queue. Frames are processed one
-  by one, in their true order.
+  by one, in their true order. A frame whose OQ slot has already resolved
+  as dummy — its fate is definitive and its late discard is governed by
+  its WARTER — is drained from the buffer instead of occupying it for the
+  rest of the session (Carlos's rule, 2026-12-29), so under a sustained
+  analyzer death the buffer holds only frames whose fate is still open.
 - **Arrival signal** — opens when a frame arrives and has not been
   processed yet; closes when processing finishes. The OQ subscribes to it.
 - **OQ (Output Queue)** — receives the arrival signal (the frame now waits
@@ -63,6 +67,16 @@ Every frame travels: **SequenceTracker → AFB → processor → OQ → output**
   logged — including the new WARTER that triggered the overflow, which
   does not enter the emptied pool; no WARTER survives an overflow
   (Carlos's decision, 2026-12-29).
+- **Vigilante** — the supervisor that watches the AP (the Audio
+  Processor: the component that reviews a frame and returns the pitch).
+  If the AP returns no result for longer than `VIGILANTE_TIMEOUT_SECONDS`
+  while work is in progress or pending, the Vigilante declares the AP
+  dead — once, in this backend's log, naming the frame it died on (until
+  then that frame reads as a plain `TIMED_OUT`). From the declaration on,
+  every dummy the OQ emits carries the mark `"apDead": true` in its
+  result, in the same response — no new channel. A merely slow AP is
+  never declared and never marked: its late frames stay governed by the
+  WARTER delay rule (Carlos's decision, 2026-12-29).
 - **Processor context** — while processing, a processor knows its present
   frame, whether the future block (next frame) has arrived, and can access
   any frame up to **NFP** frames into the past. The context is a snapshot
@@ -101,6 +115,7 @@ Names and defaults mirror the Python backend's config files.
 | `ENERGY_THRESHOLD` | `0.02` | RMS energy required to attempt pitch detection |
 | `MIN_PITCH_HZ` / `MAX_PITCH_HZ` | `80` / `1000` | Pitch range |
 | `OQ_FRAME_TIMEOUT_SECONDS` | `2.0` | OQ timer per frame before a dummy goes out |
+| `VIGILANTE_TIMEOUT_SECONDS` | `3 × OQ_FRAME_TIMEOUT_SECONDS` (`6.0` with defaults) | The Vigilante's silence threshold: no AP result for this long, with work in progress or pending, and the AP is declared dead in the log; dummies emitted afterwards carry `"apDead": true` |
 | `WARTER_POOL_MAX` | `64` | WARTER pool size; overflow disintegrates the whole pool |
 | `NFP_FRAMES_PAST` | `6` | Frames into the past a processor may look (set by Carlos, 2026-12-29) |
 | `SIMULAR_ANALIZADOR_MUERTO` | `false` | Fault injection: the analyzer dies as if by SIGSEGV and never produces results again, while frames keep arriving (Carlos's scenario, 2026-12-29) |

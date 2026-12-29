@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Specification points 2 (AFB FIFO) and 3 (arrival signal). */
@@ -29,6 +30,24 @@ class AnalysisFrameBufferTest {
         assertEquals(0, afb.take(100).seq());
         assertEquals(1, afb.take(100).seq());
         assertEquals(0, afb.size());
+    }
+
+    @Test
+    void removeDrainsOneFrameAndKeepsTheFifoOrderOfTheRest() throws InterruptedException {
+        AnalysisFrameBuffer afb = new AnalysisFrameBuffer(new ArrivalSignal());
+        SequenceTracker tracker = new SequenceTracker();
+        for (int seq : new int[]{0, 1, 2, 3}) {
+            afb.put(tracker.register("file_frame_" + seq, new byte[0], "audio/wav").record());
+        }
+        assertTrue(afb.remove(1), "a frame still waiting can be drained");
+        assertEquals(List.of(0, 2, 3), afb.peekSeqs(),
+                "the rest keep their true arrival order");
+        assertFalse(afb.remove(1), "draining the same frame twice finds nothing");
+        assertFalse(afb.remove(99), "an unknown seq drains nothing");
+        assertEquals(0, afb.take(100).seq());
+        assertFalse(afb.remove(0),
+                "a frame the processor already took is no longer in the buffer");
+        assertEquals(List.of(2, 3), afb.peekSeqs());
     }
 
     @Test
