@@ -1,0 +1,94 @@
+# frigg-f0 — Java backend
+
+Copyright (C) 2026 Carlos de Obaldia Pastor — AGPL-3.0-or-later
+
+The Java 21 backend for frigg-f0. It serves the same HTTP contract the
+frontend already uses against the Python reference backend (`backend/`):
+
+```
+POST /api/analyze_frame  {"frame_id": "file_frame_0", "data": "<base64 WAV>", "filetype": "audio/wav"}
+-> 200 {"frame_id": "file_frame_0", "result": {"pitchHz": ..., "energy": ..., "harmonicEnergy": ..., "detected": ...}}
+```
+
+Errors mirror the Python backend: 400 for missing/invalid input, 413 for
+oversize payloads. The Python backend remains in the repo as the behavioral
+reference; this backend reimplements it in Java with the AFB/OQ pipeline
+described below.
+
+## The pipeline (specification by Carlos, 2026-12-29)
+
+Every frame travels: **SequenceTracker → AFB → processor → OQ → output**.
+
+- **SequenceTracker** — each frame gets a sequence number (parsed from the
+  trailing integer of its `frame_id`) plus arrival metadata, so any frame
+  can be located: whether it arrived, what precedes/follows it, and which
+  sequence numbers are missing (gaps).
+- **AFB (Analysis Frame Buffer)** — a FIFO queue. Frames are processed one
+  by one, in their true order.
+- **Arrival signal** — opens when a frame arrives and has not been
+  processed yet; closes when processing finishes. The OQ subscribes to it.
+- **OQ (Output Queue)** — receives the arrival signal (the frame now waits
+  for output) and starts a timer per frame. Outputs leave strictly in
+  sequence order. If a frame's result does not arrive within
+  `OQ_FRAME_TIMEOUT_SECONDS`, the OQ emits a **dummy** output (marked
+  `"dummy": true` in the result) and launches a **WARTER**.
+- **WARTER** — waits for one late frame. When it arrives, the WARTER logs
+  how long it was delayed, discards it, and disintegrates. If the WARTER
+  pool exceeds `WARTER_POOL_MAX`, all WARTERs disintegrate and the event is
+  logged — including the new WARTER that triggered the overflow, which
+  does not enter the emptied pool; no WARTER survives an overflow
+  (Carlos's decision, 2026-12-29).
+- **Processor context** — while processing, a processor knows its present
+  frame, whether the future block (next frame) has arrived, and can access
+  any frame up to **NFP** frames into the past.
+- **Packaging** — frames are packed in the clear, with **no encryption and
+  no quantization**: the bytes travel through the AFB, the processor and
+  the OQ exactly as the frame came out.
+- **Output/drawer synchronization** — part of the OQ's output contract:
+  when a frame comes out of the OQ it waits, because the drawer (the
+  component that draws in the frontend) is also waiting. The frame that
+  leaves waits for the drawer; the drawer waits for the frame. They meet
+  in the OQ's `DrawerSync` rendezvous: an emitted output is "waiting for
+  the drawer" until the drawer collects it (frame state `EMITTED` →
+  `DRAWN`). In the HTTP server, the request handler is the drawer's agent:
+  it waits for the frame's output and collects it, and the response
+  carries the frame to the frontend's drawer.
+
+## Configuration (environment variables)
+
+Names and defaults mirror the Python backend's config files.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FLASK_PORT` | `8080` | HTTP port |
+| `MAX_AUDIO_SIZE_MB` | `10` | Maximum audio payload |
+| `ENERGY_THRESHOLD` | `0.02` | RMS energy required to attempt pitch detection |
+| `MIN_PITCH_HZ` / `MAX_PITCH_HZ` | `80` / `1000` | Pitch range |
+| `OQ_FRAME_TIMEOUT_SECONDS` | `2.0` | OQ timer per frame before a dummy goes out |
+| `WARTER_POOL_MAX` | `64` | WARTER pool size; overflow disintegrates the whole pool |
+| `NFP_FRAMES_PAST` | `6` | Frames into the past a processor may look (set by Carlos, 2026-12-29) |
+
+## Build and run
+
+Requires JDK 21 and Maven. No Docker. Zero runtime dependencies (HTTP via
+the JDK's `com.sun.net.httpserver`, JSON via a minimal in-tree codec,
+logging via `java.util.logging`); JUnit is test-scope only.
+
+```bash
+mvn test            # compile + the specification test suite
+mvn package         # runnable jar in target/
+java -jar target/frigg-backend-0.1.0.jar
+```
+
+The server listens on port 8080 and serves the frontend exactly like the
+Python backend does.
+
+## Notes on parity with the Python reference
+
+- Pitch detection: the Python YIN path needs aubio; where aubio is absent
+  the Python code falls back to autocorrelation + zero-crossing, which is
+  what this backend ports, with the same ranges and thresholds.
+- `harmonicEnergy` mirrors the Python reference's documented placeholder
+  (0.5 when a pitch is detected, 0.0 otherwise) until a real measurement
+  replaces it on both sides.
+- 8-bit WAV samples are read as int8, as the Python decoder does.

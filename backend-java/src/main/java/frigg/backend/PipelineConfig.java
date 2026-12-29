@@ -1,0 +1,105 @@
+// frigg
+// Copyright (C) 2026 Carlos de Obaldia Pastor
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package frigg.backend;
+
+/**
+ * Configuration for the AFB/OQ frame pipeline and the audio analysis.
+ *
+ * Environment variable names and defaults mirror the Python reference
+ * backend (backend/config_processing.py and backend/config_interface.py) so
+ * both backends are tuned the same way. Every value is adjustable by Carlos
+ * via the environment; tests construct explicit instances instead.
+ */
+public final class PipelineConfig {
+
+    /** Seconds the Output Queue waits for a frame's result before emitting
+     *  a dummy output for it and spawning a WARTER. Default 2.0 s. */
+    public final double oqFrameTimeoutSeconds;
+
+    /** Maximum WARTERs waiting on late frames at once. If spawning one more
+     *  would exceed this, the whole pool disintegrates (and logs it) —
+     *  including the new WARTER that triggered the overflow, which does
+     *  not survive either (Carlos's decision, 2026-12-29). Default 64. */
+    public final int warterPoolMax;
+
+    /** NFP ("number frames past"): how many frames into the past a processor
+     *  may look from the frame it is currently processing.
+     *  Carlos set this to 6 for now (2026-12-29). Default 6. */
+    public final int nfpFramesPast;
+
+    /** RMS energy (0-1) required to attempt pitch detection. Default 0.02. */
+    public final double energyThreshold;
+
+    /** Pitch range in Hz. Defaults 80..1000. */
+    public final int minPitchHz;
+    public final int maxPitchHz;
+
+    /** HTTP port. Default 8080 (same as the Python backend's FLASK_PORT). */
+    public final int port;
+
+    /** Maximum accepted audio payload, in MiB. Default 10. */
+    public final int maxAudioSizeMb;
+
+    public PipelineConfig(double oqFrameTimeoutSeconds, int warterPoolMax, int nfpFramesPast,
+                          double energyThreshold, int minPitchHz, int maxPitchHz,
+                          int port, int maxAudioSizeMb) {
+        if (oqFrameTimeoutSeconds <= 0) {
+            throw new IllegalArgumentException("oqFrameTimeoutSeconds must be > 0");
+        }
+        if (warterPoolMax < 1) {
+            throw new IllegalArgumentException("warterPoolMax must be >= 1");
+        }
+        if (nfpFramesPast < 0) {
+            throw new IllegalArgumentException("nfpFramesPast must be >= 0");
+        }
+        this.oqFrameTimeoutSeconds = oqFrameTimeoutSeconds;
+        this.warterPoolMax = warterPoolMax;
+        this.nfpFramesPast = nfpFramesPast;
+        this.energyThreshold = energyThreshold;
+        this.minPitchHz = minPitchHz;
+        this.maxPitchHz = maxPitchHz;
+        this.port = port;
+        this.maxAudioSizeMb = maxAudioSizeMb;
+    }
+
+    /** Configuration from the environment, with the documented defaults. */
+    public static PipelineConfig fromEnvironment() {
+        return new PipelineConfig(
+                envDouble("OQ_FRAME_TIMEOUT_SECONDS", 2.0),
+                envInt("WARTER_POOL_MAX", 64),
+                envInt("NFP_FRAMES_PAST", 6),
+                envDouble("ENERGY_THRESHOLD", 0.02),
+                envInt("MIN_PITCH_HZ", 80),
+                envInt("MAX_PITCH_HZ", 1000),
+                envInt("FLASK_PORT", 8080),
+                envInt("MAX_AUDIO_SIZE_MB", 10));
+    }
+
+    private static int envInt(String name, int fallback) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(
+                    "Environment variable " + name + " is not an integer: " + value, e);
+        }
+    }
+
+    private static double envDouble(String name, double fallback) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Double.parseDouble(value.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(
+                    "Environment variable " + name + " is not a number: " + value, e);
+        }
+    }
+}

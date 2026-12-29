@@ -1,0 +1,246 @@
+// frigg
+// Copyright (C) 2026 Carlos de Obaldia Pastor
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package frigg.backend;
+
+import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * The whole frame pipeline (specification by Carlos, 2026-12-29):
+ *
+ *   submit() -&gt; SequenceTracker -&gt; AFB (FIFO) -&gt; processor -&gt; OQ -&gt; output
+ *
+ * The arrival signal fired by the AFB tells the OQ each frame is waiting
+ * for output. One worker thread takes frames out of the AFB one by one, in
+ * their true order, analyzes them with a {@link ProcessorContext} at hand
+ * (present / past up to NFP / future), and delivers the results to the OQ,
+ * which emits the outputs strictly in sequence order — a dummy plus a
+ * WARTER when a frame is too late.
+ *
+ * Two standing rules (Carlos, 2026-12-29): frames are packed in the clear,
+ * with no encryption and no quantization — the bytes travel through the
+ * pipeline exactly as the frame came out (see {@link FrameRecord}); and an
+ * output that leaves the OQ waits for the drawer, which is waiting for it
+ * (see {@link DrawerSync}).
+ */
+public final class FramePipeline {
+
+    private static final Logger LOG = Logger.getLogger(FramePipeline.class.getName());
+
+    /**
+     * Handle for the OQ output of one submitted frame. Awaiting the handle
+     * is the drawer side of the output synchronization (see DrawerSync):
+     * the drawer waits for the frame, the frame's output waits for the
+     * drawer, and {@link #await(long)} is where they meet — awaiting
+     * collects the output from the OQ's drawer rendezvous.
+     */
+    public static final class OutputHandle {
+        private final int seq;
+        private final DrawerSync drawerSync;
+
+        OutputHandle(int seq, DrawerSync drawerSync) {
+            this.seq = seq;
+            this.drawerSync = drawerSync;
+        }
+
+        public int seq() {
+            return seq;
+        }
+
+        /** Drawer side: waits up to {@code timeoutMillis} for this frame's
+         *  output and collects it from the OQ. */
+        public OutputEnvelope await(long timeoutMillis) throws InterruptedException {
+            return drawerSync.awaitFrame(seq, timeoutMillis);
+        }
+
+        public boolean isResolved() {
+            return drawerSync.isCollected(seq);
+        }
+    }
+
+    private final PipelineConfig config;
+    private final FrameAnalyzer analyzer;
+    private final SequenceTracker tracker = new SequenceTracker();
+    private final ArrivalSignal signal = new ArrivalSignal();
+    private final AnalysisFrameBuffer afb;
+    private final FrameHistory history;
+    private final OutputQueue oq;
+    private volatile Consumer<ProcessorContext> contextHook;
+    private volatile boolean running;
+    private Thread worker;
+
+    public FramePipeline(PipelineConfig config, FrameAnalyzer analyzer) {
+        this.config = config;
+        this.analyzer = analyzer;
+        this.afb = new AnalysisFrameBuffer(signal);
+        this.history = new FrameHistory(config.nfpFramesPast);
+        this.oq = new OutputQueue(config);
+        // The OQ receives the arrival signal: a frame is waiting for output.
+        signal.subscribe(oq::expect);
+        oq.addListener(envelope -> {
+            // The frame's state follows what the OQ decided for it. The
+            // output itself is collected through the DrawerSync rendezvous
+            // (see OutputHandle), not through this listener.
+            FrameRecord record = tracker.get(envelope.seq());
+            if (record != null) {
+                record.state(envelope.dummy() ? FrameState.TIMED_OUT : FrameState.EMITTED);
+            }
+        });
+        oq.drawerSync().setOnCollected(seq -> {
+            FrameRecord record = tracker.get(seq);
+            if (record != null && record.state() == FrameState.EMITTED) {
+                record.state(FrameState.DRAWN);
+            }
+        });
+        oq.setLateDiscardListener(seq -> {
+            FrameRecord record = tracker.get(seq);
+            if (record != null) {
+                record.state(FrameState.DISCARDED_LATE);
+            }
+        });
+    }
+
+    /** Optional observer called with the context of each frame as the
+     *  processor starts on it (used by tests and for observability). */
+    public void setContextHook(Consumer<ProcessorContext> hook) {
+        this.contextHook = hook;
+    }
+
+    public synchronized void start() {
+        if (running) {
+            return;
+        }
+        running = true;
+        worker = new Thread(this::workerLoop, "afb-processor");
+        worker.setDaemon(true);
+        worker.start();
+        LOG.info("FramePipeline started (OQ timeout=" + config.oqFrameTimeoutSeconds
+                + " s, WARTER pool max=" + config.warterPoolMax
+                + ", NFP=" + config.nfpFramesPast + ")");
+    }
+
+    public synchronized void stop() {
+        running = false;
+        if (worker != null) {
+            worker.interrupt();
+        }
+        oq.shutdown();
+        LOG.info("FramePipeline stopped");
+    }
+
+    /**
+     * Submits a frame to the pipeline and returns a handle for its output.
+     * The frame is sequenced, stored in the AFB, and the arrival signal
+     * opens (which tells the OQ the frame is waiting for output).
+     *
+     * The whole submission is atomic: registration, gap slots and the AFB
+     * enqueue happen as one step, so concurrent submitters can never
+     * invert the AFB's order against the tracker's arrival order — the
+     * AFB hands frames to the processor in their true order of arrival.
+     *
+     * A duplicate submission (same frame_id) is not enqueued or processed
+     * a second time: the first arrival is the one that counts, and the
+     * returned handle resolves with that frame's output.
+     */
+    public synchronized OutputHandle submit(String frameId, byte[] data, String filetype) {
+        SequenceTracker.Registration registration = tracker.register(frameId, data, filetype);
+        FrameRecord record = registration.record();
+        // The handle is the drawer-side wait for this frame's output: if the
+        // OQ already emitted it (a very late duplicate), the DrawerSync
+        // rendezvous returns it immediately.
+        OutputHandle handle = new OutputHandle(record.seq(), oq.drawerSync());
+        if (registration.duplicate()) {
+            LOG.info("FramePipeline: duplicate submission of frame_id=" + frameId
+                    + " (seq=" + record.seq() + "); not enqueued again");
+            return handle;
+        }
+        history.add(record);
+        // Slots for frames this arrival reveals as missing, so output order
+        // can advance past them (dummy + WARTER) instead of stalling.
+        for (int gapSeq : registration.newGaps()) {
+            oq.expectGap(gapSeq);
+        }
+        // The OQ is told now, before the frame is enqueued: a fast
+        // processor can then never deliver a result before the frame's
+        // slot exists with its identity (the AFB's arrival signal fires
+        // the same expectation again when the frame is stored, and the
+        // OQ deduplicates it).
+        oq.expect(record);
+        afb.put(record);
+        return handle;
+    }
+
+    private void workerLoop() {
+        while (running) {
+            FrameRecord record;
+            try {
+                record = afb.take(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                if (!running) {
+                    return;
+                }
+                continue;
+            }
+            if (record == null) {
+                continue;
+            }
+            process(record);
+        }
+    }
+
+    private void process(FrameRecord record) {
+        record.state(FrameState.PROCESSING);
+        history.setPresent(record.seq());
+        ProcessorContext context = new ProcessorContext(record, history);
+        Consumer<ProcessorContext> hook = contextHook;
+        if (hook != null) {
+            try {
+                hook.accept(context);
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "Processor context hook failed for seq="
+                        + record.seq(), e);
+            }
+        }
+        LOG.info("Processor: working on present seq=" + record.seq()
+                + " (hasPast=" + context.hasPast() + ", hasFuture=" + context.hasFuture()
+                + ", reachable past=" + context.pastFrames().size() + "/" + config.nfpFramesPast + ")");
+        AnalysisResult result;
+        try {
+            result = analyzer.analyze(record.data(), record.filetype());
+            if (result == null) {
+                result = AnalysisResult.error("Processing failed: analyzer returned null");
+            }
+        } catch (RuntimeException e) {
+            LOG.log(Level.SEVERE, "Analyzer threw for seq=" + record.seq(), e);
+            result = AnalysisResult.error("Processing failed: " + e.getMessage());
+        }
+        record.state(FrameState.PROCESSED);
+        // The frame has been processed: its arrival signal closes.
+        record.pendingSignal().close();
+        oq.deliver(record.seq(), result);
+    }
+
+    public SequenceTracker tracker() {
+        return tracker;
+    }
+
+    public AnalysisFrameBuffer afb() {
+        return afb;
+    }
+
+    public FrameHistory history() {
+        return history;
+    }
+
+    public OutputQueue oq() {
+        return oq;
+    }
+
+    public PipelineConfig config() {
+        return config;
+    }
+}
