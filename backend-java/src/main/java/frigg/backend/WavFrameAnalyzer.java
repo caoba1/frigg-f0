@@ -17,7 +17,7 @@ import java.util.logging.Logger;
  * autocorrelation path, so behavior matches that configuration.
  *
  * Since 2026-12-29 the result also carries the three pitch point sets of
- * Carlos's frontend requirements (PitchSeries): the "own" set is the chain
+ * Carlos's frontend requirements (PitchSeries): the ACF-ZCR set is the chain
  * above (and still feeds the top-level pitchHz), the "yin" set is a real
  * YIN implementation in pure Java (difference function + cumulative mean
  * normalized difference, no aubio), and the "spectralPeaks" set is the
