@@ -37,15 +37,20 @@ const App: React.FC = () => {
   const lastEmitRef = useRef<number | null>(null);
   const wsRef = React.useRef<any | null>(null);
 
-  const { frames, apiAvailable, registerRequest, resolveRequest, reset, mode: pitchMode, setMode: setPitchMode } = useCallManager();
+  const { frames, apiAvailable, apDead, registerRequest, resolveRequest, reset, mode: pitchMode, setMode: setPitchMode } = useCallManager();
 
   // The single status light (Carlos, 2026-12-29), derived from the frame
   // registry and API reachability: red when the API is unreachable, yellow
   // while the needle has reached a frame whose OQ output is still pending,
   // green when everything the needle has passed is resolved (needle in
-  // sync), blue when the API is available and nothing is in flight.
+  // sync), blue when the API is available and nothing is in flight. Red
+  // also when the Vigilante's mark has latched (apDead): the API answers,
+  // but the AP behind it has been declared dead — the light and the
+  // status line say so plainly while the mark stands (2026-12-29).
   const needleTimeSec = playbackFrame >= 0 ? playbackFrame * FRAME_HOP_SEC : -1;
-  const syncLight: SyncLight = apiAvailable === false
+  const syncLight: SyncLight = apDead
+    ? 'apdead'
+    : apiAvailable === false
     ? 'noapi'
     : (playbackFrame >= 0 && frames.some(f => f.state === 'pending' && f.timeSec <= needleTimeSec + 1e-9))
       ? 'waiting'
@@ -177,6 +182,7 @@ const App: React.FC = () => {
         resolveRequest={resolveRequest}
         syncLight={syncLight}
         hasGaps={hasGaps}
+        apDead={apDead}
         playbackUrl={playbackUrl}
         setPlaybackUrl={setPlaybackUrl}
         onPlaybackFrame={setPlaybackFrame} // updates

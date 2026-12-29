@@ -47,6 +47,7 @@ interface RecordButtonProps {
   resolveRequest?: (frameId: string, outcome: FrameOutcome) => void; // call once the OQ output arrives (data or dummy), or the request fails
   syncLight?: SyncLight; // the single pipeline status light, derived by App from the frame registry
   hasGaps?: boolean; // the registry holds at least one dummy slot or a frame still pending unresolved (for the plain-language end-of-playback line)
+  apDead?: boolean; // the Vigilante's mark has latched: a dummy arrived carrying apDead, i.e. the backend declared the AP dead (Carlos, 2026-12-29)
   onPlaybackFrame?: (frame: number) => void;
   onSyncTime?: (timeSec: number) => void; // notify external visualizer to seek/play
   onForceNeedleReset?: (frac?: number) => void; // hard-reset needle (bypass smoothing)
@@ -58,7 +59,7 @@ interface RecordButtonProps {
   seekRequest?: { timeSec: number; nonce: number } | null;
 }
 
-const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, syncLight = 'api', hasGaps = false, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay, seekRequest = null }) => {
+const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, syncLight = 'api', hasGaps = false, apDead = false, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay, seekRequest = null }) => {
   const [recording, setRecording] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -414,7 +415,10 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
   // frame pending in the registry; the frontend never closes it itself
   // (RF-11) and never substitutes a value for it.
   if (json && (json.dummy === true || (json.result && json.result.dummy === true))) {
-    resolveRequest(frameId, { kind: 'dummy' });
+    // The Vigilante's mark rides on the dummy's own result (backend-java
+    // AnalysisResult.apDead): present only when the backend's Vigilante
+    // had already declared the AP dead when this dummy was emitted.
+    resolveRequest(frameId, { kind: 'dummy', apDead: !!(json.result && json.result.apDead === true) });
   } else if (!res.ok || !json || json.error || !json.result) {
     resolveRequest(frameId, { kind: 'error', httpStatus: res.status });
   } else {
@@ -474,8 +478,14 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     return () => audio.removeEventListener('timeupdate', onTime);
   }, [sendDuringPlayback, waveformFull]);
 
+  // While the Vigilante's mark stands, the status line says so in plain
+  // language — one line, the only channel (RF-32) — ahead of the usual
+  // playing/ended lines: the analysis has stopped, and what is missing
+  // stays gray (the drawing itself does not change).
   const statusText = recording
     ? strings.recordButton.statusRecording
+    : apDead
+      ? strings.recordButton.statusApDead
     : playing
       ? syncLight === 'waiting'
         ? strings.recordButton.statusWaiting
@@ -497,7 +507,7 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     ? colors.statusInSync
     : syncLight === 'waiting'
       ? colors.statusWaiting
-      : syncLight === 'noapi'
+      : syncLight === 'noapi' || syncLight === 'apdead'
         ? colors.statusNoApi
         : colors.blue[500];
   const lightLabel = syncLight === 'insync'
@@ -506,7 +516,9 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
       ? strings.recordButton.syncWaiting
       : syncLight === 'noapi'
         ? strings.recordButton.syncNoApi
-        : strings.recordButton.syncApiAvailable;
+        : syncLight === 'apdead'
+          ? strings.recordButton.syncApDead
+          : strings.recordButton.syncApiAvailable;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

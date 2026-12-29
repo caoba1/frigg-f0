@@ -40,15 +40,21 @@ export type FrameOutcome =
       // with no estimate for this frame is simply absent here.
       series?: { peak?: number; yin?: number; aa?: number };
     }
-  | { kind: 'dummy' }
+  // A dummy output. `apDead` carries the Vigilante's mark when the
+  // backend put it on this dummy's result: the AP has been declared dead
+  // (Carlos's decision, 2026-12-29). The frame's own fate is the same
+  // dummy either way — the mark is session health, not frame data.
+  | { kind: 'dummy'; apDead?: boolean }
   // The request itself failed. `httpStatus` present means the API answered
   // (so it is reachable); absent means a network-level failure.
   | { kind: 'error'; httpStatus?: number };
 
 // The single status light (Carlos, 2026-12-29): green = everything up to
 // date, needle in sync; yellow = waiting; blue = API available; red = no
-// API available. Derived in App from the registry + API reachability.
-export type SyncLight = 'insync' | 'waiting' | 'api' | 'noapi';
+// API available. 'apdead' is also red, but it means something else: the
+// API answered and its Vigilante declared the AP dead (2026-12-29).
+// Derived in App from the registry + API reachability + the mark latch.
+export type SyncLight = 'insync' | 'waiting' | 'api' | 'noapi' | 'apdead';
 
 function parseSeq(frameId: string): number | null {
   const m = /(\d+)$/.exec(frameId);
@@ -58,6 +64,11 @@ function parseSeq(frameId: string): number | null {
 export default function useCallManager() {
   const [frames, setFrames] = useState<FrameSlot[]>([]);
   const [apiAvailable, setApiAvailable] = useState<boolean | null>(null);
+  // The Vigilante's mark, latched for the session: once any dummy arrives
+  // carrying `apDead`, the AP is dead for the rest of the session (the
+  // backend's declaration is final — a dead AP does not come back), and
+  // App shows the red light and the honest status line while it stands.
+  const [apDead, setApDead] = useState(false);
   const framesRef = useRef<Map<number, FrameSlot>>(new Map());
   const timeoutHandlesRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -129,6 +140,14 @@ export default function useCallManager() {
       return;
     }
     setApiAvailable(true);
+    if (outcome.kind === 'dummy' && outcome.apDead) {
+      // The Vigilante's mark latches even if this particular slot was
+      // already final: the mark speaks of the AP's health, not of this
+      // frame's fate (which the discard rule below still governs).
+      setApDead(true);
+      debugLog('[callmanager] Vigilante mark received: the AP has been declared dead', { frameId, seq });
+      traceEvent({ kind: 'frame_ap_dead', seq });
+    }
     if (rec.state !== 'pending') {
       // RF-05 / RF-21 / RF-22: the slot is already final. A late real result
       // behind its dummy (or any duplicate output) never reopens it and
@@ -140,7 +159,7 @@ export default function useCallManager() {
     clearTimer(seq);
     if (outcome.kind === 'dummy') {
       framesRef.current.set(seq, { ...rec, state: 'dummy', pitchHz: undefined, harmonicEnergy: undefined, pitchPeakHz: undefined, pitchYinHz: undefined, pitchAaHz: undefined });
-      traceEvent({ kind: 'frame_dummy', seq });
+      traceEvent({ kind: 'frame_dummy', seq, apDead: outcome.apDead === true });
     } else {
       const valid = typeof outcome.pitchHz === 'number' && isFinite(outcome.pitchHz) && outcome.pitchHz > 0;
       const series = outcome.series ?? {};
@@ -169,6 +188,7 @@ export default function useCallManager() {
     timeoutHandlesRef.current.clear();
     framesRef.current.clear();
     setFrames([]);
+    setApDead(false);
   }, []);
 
   // pitch mode state: which of the three point sets is the colored one
@@ -176,5 +196,5 @@ export default function useCallManager() {
   // are kept in the registry regardless of the selection.
   const [mode, setMode] = useState<PitchMethod>(DEFAULT_PITCH_MODE);
 
-  return { frames, apiAvailable, registerRequest, resolveRequest, reset, mode, setMode };
+  return { frames, apiAvailable, apDead, registerRequest, resolveRequest, reset, mode, setMode };
 }

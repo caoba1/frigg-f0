@@ -21,6 +21,11 @@ export interface FrameAnalysisResult {
   // Set only on the OQ's dummy payload (backend-java AnalysisResult):
   // the frame's real result did not arrive within the OQ timeout.
   dummy?: boolean;
+  // The Vigilante's mark (backend-java, Carlos's decision 2026-12-29):
+  // set only on a dummy emitted AFTER the backend's Vigilante declared
+  // the AP (Audio Processor) dead. Absent on real results and on dummies
+  // emitted before the declaration — a merely slow AP never produces it.
+  apDead?: boolean;
   // Per-method estimates for the same frame (Carlos, 2026-12-29, fourth
   // batch, requirement 3): each field is that method's OWN estimate for this
   // frame, or null/absent when the method produced none. CONTRACT STATUS:

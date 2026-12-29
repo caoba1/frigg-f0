@@ -56,11 +56,15 @@ export const strings = {
     statusDone: 'Reproducción terminada.',
     // Plain language, no error tone, no frame counts or pipeline jargon (RF-09).
     statusDoneWithGaps: 'Reproducción terminada. Faltan algunos datos en este tramo.',
+    // The Vigilante's mark has latched (Carlos, 2026-12-29): the backend
+    // declared the AP dead. Plain language, one line, no jargon (RF-09).
+    statusApDead: 'El análisis se ha detenido. Los tramos sin datos quedan en gris.',
     // Accessible labels for the single status light (Carlos, 2026-12-29).
     syncInSync: 'Todo actualizado',
     syncWaiting: 'Esperando datos',
     syncApiAvailable: 'Servicio de análisis disponible',
     syncNoApi: 'Sin conexión con el servicio de análisis',
+    syncApDead: 'Análisis detenido',
   },
 
   configPanel: {
