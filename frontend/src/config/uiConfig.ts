@@ -75,7 +75,7 @@ export const colors = {
 // ---- Panel layout sizes (px) -------------------------------------------------
 export const WAVEFORM_HEIGHT_PX = 120; // WaveSurfer's own waveform canvas
 export const SPECTROGRAM_HEIGHT_PX = 80; // WaveSurfer spectrogram plugin canvas
-export const SPECTROGRAM_CONTAINER_HEIGHT_PX = 100; // wrapper div around the spectrogram canvas
+export const SPECTROGRAM_CONTAINER_HEIGHT_PX = 120; // wrapper div around the spectrogram canvas (matches WAVEFORM_HEIGHT_PX so switching views doesn't shift the layout)
 export const PITCH_CANVAS_HEIGHT_PX = 140; // PitchPanel's own canvas
 
 // ---- Pitch display axis (Y axis bounds shown in PitchPanel) -----------------

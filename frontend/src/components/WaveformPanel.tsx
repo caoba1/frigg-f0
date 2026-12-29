@@ -62,6 +62,9 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
   const frameDuration = FRAME_HOP_SEC; // one "frame" = one analysis hop (see config/processingConfig.ts)
   const lastEmitRef = useRef<number>(0);
   const DISPLAY_SECONDS = SESSION_DURATION_SEC;
+  // With no audio there is nothing to draw: the panel shows a calm empty-state
+  // sentence instead of an empty WaveSurfer canvas with a cursor at t=0.
+  const hasAudio = Boolean(audioUrl || (waveform && waveform.length > 0));
 
   function trimOrPadFloat32(input: Float32Array, sampleRate: number, targetSeconds: number) {
     const targetLen = Math.round(sampleRate * targetSeconds);
@@ -120,7 +123,8 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
       wsRef.current = null;
     };
   // re-create WaveSurfer when the displayMode changes so plugins list updates
-  }, [displayMode]);
+  // (and when audio first appears, so the container exists to attach to)
+  }, [displayMode, hasAudio]);
 
   // overlay needle drawing: driven by `playbackFrame` (RecordButton/audio element is single source)
     useEffect(() => {
@@ -283,29 +287,48 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
     return () => { mounted = false; };
   }, [audioUrl, waveform]);
 
+  const radioLabelStyle: React.CSSProperties = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    minHeight: 32,
+    padding: '4px 8px',
+    fontSize: 14,
+    cursor: 'pointer',
+  };
+
   return (
-    <div style={{ border: '2px solid ' + colors.panelBorder, borderRadius: 10, margin: '16px 0', padding: 16, background: colors.panelBackground, position: 'relative' }}>
-      <div style={{ fontWeight: 'bold', fontSize: 22, marginBottom: 8 }}>{strings.waveformPanel.heading}</div>
-
-      <div style={{ position: 'relative', borderRadius: 6, overflow: 'hidden', display: displayMode === 'wave' ? 'block' : 'none' }}>
-        <div ref={containerRef} />
-        {/* overlay canvas positioned on top of WaveSurfer container */}
-        <canvas ref={overlayRef} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+    <div style={{ border: '1px solid ' + colors.panelBorder, borderRadius: 10, padding: 16, background: colors.panelBackground, position: 'relative' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+        <div style={{ fontWeight: 600, fontSize: 16 }}>{strings.waveformPanel.heading}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 12, color: colors.mutedText }}>{strings.waveformPanel.groupLabel}</span>
+          <label style={radioLabelStyle}>
+            <input type="radio" name="display-mode" checked={displayMode === 'wave'} onChange={() => setDisplayMode && setDisplayMode('wave')} /> {strings.waveformPanel.modeWaveform}
+          </label>
+          <label style={radioLabelStyle}>
+            <input type="radio" name="display-mode" checked={displayMode === 'spec'} onChange={() => setDisplayMode && setDisplayMode('spec')} /> {strings.waveformPanel.modeSpectrogram}
+          </label>
+        </div>
       </div>
 
-      <div 
-        ref={spectRef}
-        style={{ marginTop: 8, background: colors.spectrogramBackground, height: SPECTROGRAM_CONTAINER_HEIGHT_PX, display: displayMode === 'spec' ? 'block' : 'none' }}
-      />
-      
-      <div style={{ position: 'absolute', top: 16, right: 16 }}>
-        <label style={{ marginRight: 8 }}>
-          <input type="radio" name="display-mode" checked={displayMode === 'wave'} onChange={() => setDisplayMode && setDisplayMode('wave')} /> {strings.waveformPanel.modeWaveform}
-        </label>
-        <label style={{ marginRight: 8 }}>
-          <input type="radio" name="display-mode" checked={displayMode === 'spec'} onChange={() => setDisplayMode && setDisplayMode('spec')} /> {strings.waveformPanel.modeSpectrogram}
-        </label>
-      </div>
+      {!hasAudio ? (
+        <div style={{ height: WAVEFORM_HEIGHT_PX, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.mutedText, fontSize: 14, textAlign: 'center', padding: '0 16px' }}>
+          {strings.waveformPanel.emptyNotice}
+        </div>
+      ) : (
+        <>
+          <div style={{ position: 'relative', borderRadius: 6, overflow: 'hidden', display: displayMode === 'wave' ? 'block' : 'none' }}>
+            <div ref={containerRef} />
+            {/* overlay canvas positioned on top of WaveSurfer container */}
+            <canvas ref={overlayRef} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+          </div>
+
+          <div
+            ref={spectRef}
+            style={{ marginTop: 8, background: colors.spectrogramBackground, height: SPECTROGRAM_CONTAINER_HEIGHT_PX, display: displayMode === 'spec' ? 'block' : 'none' }}
+          />
+        </>
+      )}
     </div>
   );
 };

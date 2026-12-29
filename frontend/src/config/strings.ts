@@ -15,18 +15,25 @@ export const strings = {
   // Used for both the <h1> heading (App.tsx) and the browser tab title
   // (kept in sync with index.html's static <title> at runtime).
   appTitle: 'Pitch Extraction Demo',
+  // One calm line under the title saying what the app does, in plain words.
+  appSubtitle: 'Graba o carga un audio, reprodúcelo y observa su pitch',
 
   waveformPanel: {
-    heading: 'DISPLAY WAVEFORM',
-    modeWaveform: 'WAVEFORM',
-    modeSpectrogram: 'SPECTOGRAM',
+    heading: 'Waveform',
+    groupLabel: 'Vista:',
+    modeWaveform: 'Waveform',
+    modeSpectrogram: 'Spectrogram',
+    emptyNotice: 'Graba 6 segundos o carga un archivo de audio',
   },
 
   pitchPanel: {
-    heading: 'DISPLAY PITCH',
-    modePeak: 'PEAK OF SP.',
+    heading: 'Pitch',
+    groupLabel: 'Método:',
+    modePeak: 'Peak of Sp.',
     modeYin: 'YIN',
     modeOwn: 'OWN',
+    methodHint: 'Método de detección del pitch. YIN es el recomendado para empezar.',
+    emptyNotice: 'El contorno de pitch aparecerá al reproducir',
   },
 
   recordButton: {
@@ -35,16 +42,26 @@ export const strings = {
     play: 'Play',
     loadFile: 'Load file',
     showAudioControls: 'Show audio controls',
-    sendFramesDuringPlayback: 'Send frames during playback',
+    sendFramesDuringPlayback: 'Analizar mientras se reproduce',
     loadedFilePrefix: 'Loaded: ',
     openInNewTab: 'Open in new tab',
     testPlay: 'Test Play (new Audio)',
+    // Plain-language status line shown under the transport controls.
+    statusReady: 'Listo. Graba 6 segundos o carga un archivo de audio.',
+    statusRecording: 'Grabando… habla, canta o toca ahora.',
+    statusLoaded: 'Audio listo. Pulsa Play para reproducirlo y ver su pitch.',
+    statusPlaying: 'Reproduciendo y analizando…',
+    statusDone: 'Reproducción terminada.',
+  },
+
+  debugTools: {
+    heading: 'Herramientas de depuración',
   },
 
   configPanel: {
-    collapseToggle: '>', // chevron shown before "heading" in the clickable header
+    collapseToggle: '›', // chevron shown before "heading" in the clickable header (rotates when open)
     heading: 'Configuration',
-    emptyNotice: '[This section intentionally left empty.]',
+    emptyNotice: 'Nada que ajustar por ahora.',
   },
 
   debugLog: {

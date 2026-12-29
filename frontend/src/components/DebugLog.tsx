@@ -9,6 +9,10 @@ import { strings } from '../config/strings';
 
 const DebugLog: React.FC = () => {
   const [lines, setLines] = useState<string[]>(() => getLogs().slice(-20));
+  // Collapsed by default: these are developer messages, and seeing them on
+  // the initial screen makes a healthy app look broken. Same collapsible
+  // pattern as ConfigPanel.
+  const [open, setOpen] = useState<boolean>(false);
   useEffect(() => {
     const unsub = subscribeLogs((msg) => {
       setLines(l => [...l.slice(-18), msg]);
@@ -16,11 +20,38 @@ const DebugLog: React.FC = () => {
     return unsub;
   }, []);
   return (
-    <div style={{ border: '1px solid ' + colors.border, borderRadius: 8, padding: 8, background: colors.white, marginTop: 12 }}>
-      <div style={{ fontWeight: 'bold', marginBottom: 6 }}>{strings.debugLog.heading}</div>
-      <div style={{ maxHeight: 200, overflow: 'auto', fontFamily: 'monospace', fontSize: 12 }}>
-        {lines.slice().reverse().map((l, i) => <div key={i} style={{ opacity: 0.95 }}>{l}</div>)}
-      </div>
+    <div style={{ border: '1px solid ' + colors.border, borderRadius: 8, padding: 8, background: colors.white }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+        style={{
+          display: 'block',
+          width: '100%',
+          textAlign: 'left',
+          fontWeight: 600,
+          fontSize: 14,
+          fontFamily: 'inherit',
+          padding: '4px 0',
+          cursor: 'pointer',
+          border: 'none',
+          background: 'none',
+          color: colors.bodyText,
+        }}
+      >
+        <span
+          aria-hidden="true"
+          style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s', marginRight: 6 }}
+        >
+          ›
+        </span>
+        {strings.debugLog.heading}
+      </button>
+      {open && (
+        <div style={{ maxHeight: 200, overflow: 'auto', fontFamily: 'monospace', fontSize: 12, marginTop: 6 }}>
+          {lines.slice().reverse().map((l, i) => <div key={i} style={{ opacity: 0.95 }}>{l}</div>)}
+        </div>
+      )}
     </div>
   );
 };

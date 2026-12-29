@@ -39,6 +39,9 @@ function encodeWav(samples: Float32Array, sampleRate: number): Uint8Array {
 
 interface RecordButtonProps {
   setWaveform?: (w: Float32Array | null) => void;
+  // Owned by App so the debug tools next to the DebugLog can use it too.
+  playbackUrl: string | null;
+  setPlaybackUrl: (url: string | null) => void;
   registerRequest?: (frameId: string, time: number) => void; // call right before sending a frame to the analyzer
   resolveRequest?: (frameId: string, pitchHz: number | null, harmonicEnergy?: number) => void; // call once the analyzer responds (or fails)
   onPlaybackFrame?: (frame: number) => void;
@@ -47,9 +50,10 @@ interface RecordButtonProps {
   onPlay?: () => void; // notify parent that playback is (re)starting, e.g. to clear the pitch panel
 }
 
-const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay }) => {
+const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay }) => {
   const [recording, setRecording] = useState(false);
-  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [ended, setEnded] = useState(false);
   const [playbackFrame, setPlaybackFrame] = useState<number>(0);
   const [waveformFull, setWaveformFull] = useState<Float32Array | null>(null);
   const [showControls, setShowControls] = useState<boolean>(false);
@@ -211,7 +215,33 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     };
   }, [playbackUrl]);
 
-  // subscribe to debug logs to show last messages in overlay
+  // Track play/pause/ended on the audio element so the plain-language status
+  // line under the controls can say what the app is doing right now.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const onPlayEvt = () => { setPlaying(true); setEnded(false); };
+    const onPauseEvt = () => { setPlaying(false); };
+    const onEndedEvt = () => { setPlaying(false); setEnded(true); };
+    audio.addEventListener('play', onPlayEvt);
+    audio.addEventListener('pause', onPauseEvt);
+    audio.addEventListener('ended', onEndedEvt);
+    return () => {
+      audio.removeEventListener('play', onPlayEvt);
+      audio.removeEventListener('pause', onPauseEvt);
+      audio.removeEventListener('ended', onEndedEvt);
+    };
+  }, []);
+
+  const statusText = recording
+    ? strings.recordButton.statusRecording
+    : playing
+      ? strings.recordButton.statusPlaying
+      : ended
+        ? strings.recordButton.statusDone
+        : playbackUrl
+          ? strings.recordButton.statusLoaded
+          : strings.recordButton.statusReady;
 
   const handlePlay = async () => {
     if (!audioRef.current) {
@@ -398,19 +428,19 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
   }, [sendDuringPlayback, waveformFull]);
 
   return (
-    <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 24 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <button
           style={{
-            padding: '12px 32px',
+            height: 44,
+            padding: '10px 24px',
             fontSize: 18,
             background: recording ? colors.buttonActiveBg : colors.buttonPrimaryBg,
             color: colors.buttonPrimaryText,
             border: 'none',
             borderRadius: 8,
             cursor: 'pointer',
-            boxShadow: recording ? ('0 0 8px 2px ' + colors.buttonActiveBg) : ('0 0 8px 2px ' + colors.buttonPrimaryBg),
-            transition: 'background 0.2s, box-shadow 0.2s',
+            transition: 'background 0.2s',
           }}
           onClick={handleClick}
         >
@@ -418,7 +448,8 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
         </button>
         <button
           style={{
-            padding: '12px 32px',
+            height: 44,
+            padding: '10px 24px',
             fontSize: 18,
             background: colors.buttonSecondaryBg,
             color: colors.buttonPrimaryText,
@@ -434,56 +465,25 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
         </button>
         <input ref={fileInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleFileSelected} />
         <button
-          style={{ padding: '12px 20px', fontSize: 16, background: colors.buttonMutedBg, color: colors.buttonPrimaryText, border: 'none', borderRadius: 8, cursor: 'pointer' }}
+          style={{ height: 44, padding: '10px 24px', fontSize: 16, background: colors.buttonMutedBg, color: colors.buttonPrimaryText, border: 'none', borderRadius: 8, cursor: 'pointer' }}
           onClick={handleLoadClick}
         >
           {strings.recordButton.loadFile}
         </button>
         <audio ref={audioRef} src={playbackUrl || undefined} autoPlay={false} style={{ display: showControls ? 'block' : 'none' }} controls={showControls} />
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <label style={{ color: colors.mutedText, fontSize: 13 }}>
-            <input type="checkbox" checked={showControls} onChange={e => setShowControls(e.target.checked)} /> {strings.recordButton.showAudioControls}
-          </label>
-          <label style={{ color: colors.mutedText, fontSize: 13 }}>
-            <input type="checkbox" checked={sendDuringPlayback} onChange={e => setSendDuringPlayback(e.target.checked)} /> {strings.recordButton.sendFramesDuringPlayback}
-          </label>
-          {loadedFileName ? <div style={{ fontSize: 12, color: colors.bodyText }}>{strings.recordButton.loadedFilePrefix}{loadedFileName}</div> : null}
-          <button
-            style={{ padding: '6px 10px', fontSize: 13, borderRadius: 6 }}
-            onClick={() => { if (playbackUrl) window.open(playbackUrl, '_blank'); }}
-            disabled={!playbackUrl}
-          >
-            {strings.recordButton.openInNewTab}
-          </button>
-          <button
-            style={{ padding: '6px 10px', fontSize: 13, borderRadius: 6 }}
-            onClick={async () => {
-              if (!playbackUrl) return;
-              try {
-                debugLog('[RecordButton] testPlay: creating new Audio instance', { playbackUrl });
-                const a = new Audio(playbackUrl);
-                a.addEventListener('loadedmetadata', () => debugLog('[RecordButton] testPlay: loadedmetadata', { duration: a.duration }));
-                a.addEventListener('play', () => debugLog('[RecordButton] testPlay: play event'));
-                a.addEventListener('pause', () => debugLog('[RecordButton] testPlay: pause event'));
-                a.addEventListener('error', () => debugLog('[RecordButton] testPlay: error', a.error));
-                const p = a.play();
-                if (p && typeof p.then === 'function') {
-                  await p;
-                  debugLog('[RecordButton] testPlay: play() resolved', { paused: a.paused, currentTime: a.currentTime });
-                }
-              } catch (e) {
-                debugLog('[RecordButton] testPlay: play failed', e);
-              }
-            }}
-            disabled={!playbackUrl}
-          >
-            {strings.recordButton.testPlay}
-          </button>
-        </div>
-  {/* Debug overlay removed; use DebugLog component below ConfigPanel */}
+      </div>
+      <div aria-live="polite" style={{ fontSize: 13, color: colors.mutedText }}>{statusText}</div>
+      <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+        <label style={{ color: colors.mutedText, fontSize: 13 }}>
+          <input type="checkbox" checked={showControls} onChange={e => setShowControls(e.target.checked)} /> {strings.recordButton.showAudioControls}
+        </label>
+        <label style={{ color: colors.mutedText, fontSize: 13 }}>
+          <input type="checkbox" checked={sendDuringPlayback} onChange={e => setSendDuringPlayback(e.target.checked)} /> {strings.recordButton.sendFramesDuringPlayback}
+        </label>
+        {loadedFileName ? <div style={{ fontSize: 13, color: colors.mutedText }}>{strings.recordButton.loadedFilePrefix}{loadedFileName}</div> : null}
       </div>
   {/* Panels moved to App.tsx to avoid duplicated UI; RecordButton exposes waveform/pitch via props */}
-    </>
+    </div>
   );
 };
 
