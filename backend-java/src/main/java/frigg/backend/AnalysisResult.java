@@ -10,11 +10,11 @@ package frigg.backend;
  * which the frontend depends on:
  * {"pitchHz": number|null, "energy": number, "harmonicEnergy": number,
  *  "detected": boolean, "series": PitchSeries, "error"?: string,
- *  "dummy"?: true}. The top-level pitchHz/detected are the ACF-ZCR series
- * ("acfZcr": autocorrelation with the zero-crossing fallback — Carlos's
- * name for the chain, 2026-12-29); "series" is additive (2026-12-29) and
+ *  "dummy"?: true}. The top-level pitchHz/detected are the ACF-AMDF-HE series
+ * ("aa": AA for short, Carlos's house estimator — his definitive name
+ * for the chain, 2026-12-29); "series" is additive (2026-12-29) and
  * carries all three point sets the frontend history shows. The flat fields
- * "pitchAcfZcrHz" / "pitchYinHz" / "pitchPeakHz" (number|null, round 2)
+ * "pitchAaHz" / "pitchYinHz" / "pitchPeakHz" (number|null, round 2)
  * mirror the three sets at the top level of the result: the frontend
  * (PR #7) reads exactly those names, so both shapes are served and the
  * frontend does not have to change.
@@ -81,7 +81,7 @@ public final class AnalysisResult {
         sb.append(",\"harmonicEnergy\":").append(Double.toString(harmonicEnergy));
         sb.append(",\"detected\":").append(detected);
         sb.append(",\"series\":").append(series.toJson());
-        sb.append(",\"pitchAcfZcrHz\":").append(nullable(series.acfZcr.pitchHz));
+        sb.append(",\"pitchAaHz\":").append(nullable(series.aa.pitchHz));
         sb.append(",\"pitchYinHz\":").append(nullable(series.yin.pitchHz));
         sb.append(",\"pitchPeakHz\":").append(nullable(series.spectralPeaks.pitchHz));
         if (error != null) {

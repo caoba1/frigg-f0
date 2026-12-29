@@ -7,24 +7,25 @@ package frigg.backend;
 /**
  * The three pitch point sets the frontend history shows (Carlos's fourth
  * round of frontend requirements, 2026-12-29): the spectral peaks set, the
- * YIN set and the ACF-ZCR set (autocorrelation with the zero-crossing
- * fallback, the chain that has always fed the top-level "pitchHz"; Carlos
- * named it ACF-ZCR on 2026-12-29 — it is not called "own"). The frontend
+ * YIN set and the ACF-AMDF-HE set (AA for short: Carlos's house estimator,
+ * the chain that has always fed the top-level "pitchHz"; definitive name
+ * 2026-12-29, superseding the interim name ACF-ZCR given earlier the same
+ * day — it is not called "own"). The frontend
  * radio buttons are 'peak' | 'yin' | 'rnd', mapping to
- * spectralPeaks | yin | acfZcr here; only the selected set is coloured, but
+ * spectralPeaks | yin | aa here; only the selected set is coloured, but
  * all three travel in every result so the history can show all three.
  *
  * JSON shape (additive; the pre-existing result fields are untouched):
- * {"acfZcr": PitchEstimate, "yin": PitchEstimate, "spectralPeaks": PitchEstimate}
+ * {"aa": PitchEstimate, "yin": PitchEstimate, "spectralPeaks": PitchEstimate}
  */
 public final class PitchSeries {
 
-    public final PitchEstimate acfZcr;
+    public final PitchEstimate aa;
     public final PitchEstimate yin;
     public final PitchEstimate spectralPeaks;
 
-    public PitchSeries(PitchEstimate acfZcr, PitchEstimate yin, PitchEstimate spectralPeaks) {
-        this.acfZcr = acfZcr;
+    public PitchSeries(PitchEstimate aa, PitchEstimate yin, PitchEstimate spectralPeaks) {
+        this.aa = aa;
         this.yin = yin;
         this.spectralPeaks = spectralPeaks;
     }
@@ -34,12 +35,12 @@ public final class PitchSeries {
             new PitchSeries(PitchEstimate.NONE, PitchEstimate.NONE, PitchEstimate.NONE);
 
     public String describe() {
-        return "acfZcr=" + acfZcr.pitchHz + ", yin=" + yin.pitchHz
+        return "aa=" + aa.pitchHz + ", yin=" + yin.pitchHz
                 + ", spectralPeaks=" + spectralPeaks.pitchHz;
     }
 
     public String toJson() {
-        return "{\"acfZcr\":" + acfZcr.toJson()
+        return "{\"aa\":" + aa.toJson()
                 + ",\"yin\":" + yin.toJson()
                 + ",\"spectralPeaks\":" + spectralPeaks.toJson() + "}";
     }

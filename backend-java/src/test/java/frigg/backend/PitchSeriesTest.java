@@ -18,10 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The three pitch point sets (acfZcr / yin / spectralPeaks) the frontend
+ * The three pitch point sets (aa / yin / spectralPeaks) the frontend
  * history shows: each method must speak for itself in every result, and
  * the pre-existing top-level fields must keep their old meaning (the
- * ACF-ZCR chain). Before this work the backend served only the ACF-ZCR
+ * ACF-AMDF-HE chain). Before this work the backend served only the ACF-AMDF-HE
  * set; YIN lived
  * only inside aubio in the Python reference, and spectral peaks nowhere.
  */
@@ -34,14 +34,14 @@ class PitchSeriesTest {
     void sineAt440GivesAllThreeSeries() {
         AnalysisResult result = analyzer.analyze(wavSine(44100, 440, 0.5, 0.5), "audio/wav");
         assertNull(result.error);
-        assertTrue(result.series.acfZcr.detected);
-        assertEquals(440.0, result.series.acfZcr.pitchHz, 3.0);
+        assertTrue(result.series.aa.detected);
+        assertEquals(440.0, result.series.aa.pitchHz, 3.0);
         assertTrue(result.series.yin.detected);
         assertEquals(440.0, result.series.yin.pitchHz, 3.0);
         assertTrue(result.series.spectralPeaks.detected);
         assertEquals(440.0, result.series.spectralPeaks.pitchHz, 5.0);
-        // The top-level fields are still the ACF-ZCR chain, unchanged.
-        assertEquals(result.series.acfZcr.pitchHz, result.pitchHz);
+        // The top-level fields are still the ACF-AMDF-HE chain, unchanged.
+        assertEquals(result.series.aa.pitchHz, result.pitchHz);
         assertTrue(result.detected);
     }
 
@@ -49,7 +49,7 @@ class PitchSeriesTest {
     void sineAt220GivesAllThreeSeries() {
         AnalysisResult result = analyzer.analyze(wavSine(44100, 220, 0.5, 0.5), "audio/wav");
         assertNull(result.error);
-        assertEquals(220.0, result.series.acfZcr.pitchHz, 3.0);
+        assertEquals(220.0, result.series.aa.pitchHz, 3.0);
         assertEquals(220.0, result.series.yin.pitchHz, 3.0);
         assertEquals(220.0, result.series.spectralPeaks.pitchHz, 5.0);
     }
@@ -59,7 +59,7 @@ class PitchSeriesTest {
         // 60 ms at 44.1 kHz: the frame size the frontend actually sends.
         AnalysisResult result = analyzer.analyze(wavSine(44100, 440, 0.06, 0.5), "audio/wav");
         assertNull(result.error);
-        assertTrue(result.series.acfZcr.detected, "acfZcr: " + result.series.describe());
+        assertTrue(result.series.aa.detected, "aa: " + result.series.describe());
         assertTrue(result.series.yin.detected, "yin: " + result.series.describe());
         assertTrue(result.series.spectralPeaks.detected,
                 "spectralPeaks: " + result.series.describe());
@@ -70,19 +70,19 @@ class PitchSeriesTest {
     @Test
     void yinFindsTheFundamentalOfAHarmonicTone() {
         // 150 Hz fundamental with a weaker 300 Hz harmonic: YIN and the
-        // ACF-ZCR chain track the period (150), not the strongest partial.
+        // ACF-AMDF-HE chain track the period (150), not the strongest partial.
         AnalysisResult result = analyzer.analyze(
                 wavHarmonics(44100, 150, 0.5, 0.4, 0.2), "audio/wav");
         assertNull(result.error);
         assertEquals(150.0, result.series.yin.pitchHz, 3.0);
-        assertEquals(150.0, result.series.acfZcr.pitchHz, 3.0);
+        assertEquals(150.0, result.series.aa.pitchHz, 3.0);
     }
 
     @Test
     void silenceGivesNoSeries() {
         AnalysisResult result = analyzer.analyze(wavSine(44100, 0, 0.5, 0.0), "audio/wav");
         assertNull(result.error);
-        assertFalse(result.series.acfZcr.detected);
+        assertFalse(result.series.aa.detected);
         assertFalse(result.series.yin.detected);
         assertFalse(result.series.spectralPeaks.detected);
         assertNull(result.series.yin.pitchHz);
@@ -96,7 +96,7 @@ class PitchSeriesTest {
         AnalysisResult result = analyzer.analyze(wavSine(44100, 440, 0.5, 0.005), "audio/wav");
         assertNull(result.error);
         assertFalse(result.detected);
-        assertFalse(result.series.acfZcr.detected);
+        assertFalse(result.series.aa.detected);
         assertFalse(result.series.yin.detected);
         assertFalse(result.series.spectralPeaks.detected);
     }
@@ -116,7 +116,7 @@ class PitchSeriesTest {
         AnalysisResult result = analyzer.analyze(wavSine(44100, 440, 0.5, 0.5), "audio/wav");
         String json = result.toJson();
         assertTrue(json.startsWith("{\"pitchHz\":"), json);
-        assertTrue(json.contains("\"series\":{\"acfZcr\":{\"pitchHz\":"), json);
+        assertTrue(json.contains("\"series\":{\"aa\":{\"pitchHz\":"), json);
         assertTrue(json.contains("\"yin\":{\"pitchHz\":"), json);
         assertTrue(json.contains("\"spectralPeaks\":{\"pitchHz\":"), json);
         assertTrue(json.contains("\"detected\":true"), json);
@@ -129,24 +129,24 @@ class PitchSeriesTest {
         // This backend serves them, always present, number|null.
         AnalysisResult result = analyzer.analyze(wavSine(44100, 440, 0.5, 0.5), "audio/wav");
         String json = result.toJson();
-        assertTrue(json.contains("\"pitchAcfZcrHz\":" + result.series.acfZcr.pitchHz), json);
+        assertTrue(json.contains("\"pitchAaHz\":" + result.series.aa.pitchHz), json);
         assertTrue(json.contains("\"pitchYinHz\":" + result.series.yin.pitchHz), json);
         assertTrue(json.contains("\"pitchPeakHz\":" + result.series.spectralPeaks.pitchHz), json);
         // The nested block stays: both shapes are served.
-        assertTrue(json.contains("\"series\":{\"acfZcr\":{\"pitchHz\":"), json);
+        assertTrue(json.contains("\"series\":{\"aa\":{\"pitchHz\":"), json);
     }
 
     @Test
     void flatFieldsAreNullWhenNothingIsDetected() {
         String silence = analyzer.analyze(wavSine(44100, 0, 0.5, 0.5), "audio/wav").toJson();
         assertTrue(silence.contains(
-                "\"pitchAcfZcrHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), silence);
+                "\"pitchAaHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), silence);
         String dummy = AnalysisResult.dummy(2.0).toJson();
         assertTrue(dummy.contains(
-                "\"pitchAcfZcrHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), dummy);
+                "\"pitchAaHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), dummy);
         String error = AnalysisResult.error("boom").toJson();
         assertTrue(error.contains(
-                "\"pitchAcfZcrHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), error);
+                "\"pitchAaHz\":null,\"pitchYinHz\":null,\"pitchPeakHz\":null"), error);
     }
 
     @Test
@@ -154,11 +154,11 @@ class PitchSeriesTest {
         String dummy = AnalysisResult.dummy(2.0).toJson();
         assertTrue(dummy.contains("\"dummy\":true"), dummy);
         assertTrue(dummy.contains(
-                "\"series\":{\"acfZcr\":{\"pitchHz\":null,\"detected\":false},"
+                "\"series\":{\"aa\":{\"pitchHz\":null,\"detected\":false},"
                         + "\"yin\":{\"pitchHz\":null,\"detected\":false},"
                         + "\"spectralPeaks\":{\"pitchHz\":null,\"detected\":false}}"), dummy);
         String error = AnalysisResult.error("boom").toJson();
-        assertTrue(error.contains("\"series\":{\"acfZcr\":{\"pitchHz\":null"), error);
+        assertTrue(error.contains("\"series\":{\"aa\":{\"pitchHz\":null"), error);
     }
 
     @Test
