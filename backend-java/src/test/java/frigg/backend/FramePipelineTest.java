@@ -1,0 +1,197 @@
+// frigg
+// Copyright (C) 2026 Carlos de Obaldia Pastor
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package frigg.backend;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** End-to-end audit of the assembled pipeline against the specification. */
+class FramePipelineTest {
+
+    /** Analyzer whose result encodes the seq carried in the data byte. */
+    private static FrameAnalyzer echoAnalyzer() {
+        return (data, filetype) -> new AnalysisResult(
+                (double) data[0], data[0], 0.5, true, null, false);
+    }
+
+    @Test
+    void framesAreProcessedFifoAndOutputsFollowTheTrueOrder() throws InterruptedException {
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), echoAnalyzer());
+        pipeline.start();
+        try {
+            FramePipeline.OutputHandle[] handles = new FramePipeline.OutputHandle[5];
+            for (int seq = 0; seq < 5; seq++) {
+                handles[seq] = pipeline.submit("file_frame_" + seq,
+                        new byte[]{(byte) seq}, "audio/wav");
+            }
+            for (int seq = 0; seq < 5; seq++) {
+                OutputEnvelope output = handles[seq].await(5000);
+                assertNotNull(output, "frame " + seq + " should produce an output");
+                assertEquals(seq, output.seq());
+                assertFalse(output.dummy());
+                assertEquals((double) seq, output.result().pitchHz);
+            }
+            List<Integer> emittedSeqs = pipeline.oq().emitted().stream()
+                    .map(OutputEnvelope::seq).toList();
+            assertEquals(List.of(0, 1, 2, 3, 4), emittedSeqs);
+            // After processing, the frames' arrival signals are closed and
+            // their state says their real output was emitted.
+            for (int seq = 0; seq < 5; seq++) {
+                FrameRecord record = pipeline.tracker().get(seq);
+                assertFalse(record.pendingSignal().isOpen());
+                assertEquals(FrameState.EMITTED, record.state());
+            }
+        } finally {
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void arrivalSignalIsOpenWhileTheFrameIsUnprocessed() throws InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        FrameAnalyzer blocking = (data, filetype) -> {
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new AnalysisResult(1.0, 1.0, 0.5, true, null, false);
+        };
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), blocking);
+        pipeline.start();
+        try {
+            FramePipeline.OutputHandle handle = pipeline.submit("file_frame_0",
+                    new byte[]{0}, "audio/wav");
+            FrameRecord record = pipeline.tracker().get(0);
+            // Wait until the processor is inside the analyzer.
+            assertTrue(TestSupport.awaitTrue(
+                    () -> record.state() == FrameState.PROCESSING, 3000));
+            assertTrue(record.pendingSignal().isOpen(),
+                    "arrived and not yet processed: the signal must be open");
+            release.countDown();
+            assertNotNull(handle.await(5000));
+            assertTrue(TestSupport.awaitTrue(
+                    () -> !record.pendingSignal().isOpen(), 3000),
+                    "once processed, the signal must close");
+        } finally {
+            release.countDown();
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void stuckFrameProducesDummyThenItsLateResultIsDiscardedByTheWarter()
+            throws InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        FrameAnalyzer blocking = (data, filetype) -> {
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new AnalysisResult(7.0, 7.0, 0.5, true, null, false);
+        };
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(0.3, 64), blocking);
+        pipeline.start();
+        try {
+            FramePipeline.OutputHandle handle = pipeline.submit("file_frame_0",
+                    new byte[]{0}, "audio/wav");
+            OutputEnvelope output = handle.await(5000);
+            assertNotNull(output, "the OQ must answer even for a stuck frame");
+            assertTrue(output.dummy(), "the stuck frame's output must be the dummy");
+            assertEquals(FrameState.TIMED_OUT, pipeline.tracker().get(0).state());
+
+            Warter warter = pipeline.oq().warterFor(0);
+            assertNotNull(warter);
+            release.countDown(); // the frame finally gets processed, too late
+            assertTrue(warter.awaitFinished(5000), "the WARTER should finish it");
+            assertNotNull(warter.delaySeconds(), "the WARTER must log the delay");
+            assertEquals(FrameState.DISCARDED_LATE, pipeline.tracker().get(0).state());
+            assertEquals(1, pipeline.oq().emitted().size(),
+                    "the late result must never be emitted");
+        } finally {
+            release.countDown();
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void processorContextSeesPresentPastAndFuture() throws InterruptedException {
+        CountDownLatch firstFrameGate = new CountDownLatch(1);
+        AtomicReference<ProcessorContext> contextOfFrame1 = new AtomicReference<>();
+        FrameAnalyzer gated = (data, filetype) -> {
+            if (data[0] == 0) {
+                try {
+                    firstFrameGate.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return new AnalysisResult((double) data[0], 1.0, 0.5, true, null, false);
+        };
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), gated);
+        pipeline.setContextHook(context -> {
+            if (context.present().seq() == 1) {
+                contextOfFrame1.set(context);
+            }
+        });
+        pipeline.start();
+        try {
+            pipeline.submit("file_frame_0", new byte[]{0}, "audio/wav");
+            pipeline.submit("file_frame_1", new byte[]{1}, "audio/wav");
+            pipeline.submit("file_frame_2", new byte[]{2}, "audio/wav");
+            firstFrameGate.countDown();
+
+            assertTrue(TestSupport.awaitTrue(() -> contextOfFrame1.get() != null, 5000));
+            ProcessorContext context = contextOfFrame1.get();
+            assertEquals(1, context.present().seq());
+            assertTrue(context.hasPast());
+            assertEquals(0, context.past(1).seq());
+            assertTrue(context.hasFuture(), "frame 2 arrived while frame 0 was processing");
+            assertEquals(2, context.future().seq());
+            assertThrows(NfpExceededException.class, () -> context.past(7));
+        } finally {
+            firstFrameGate.countDown();
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void skippedFrameGetsDummyAndWarterInsteadOfBlockingTheStream()
+            throws InterruptedException {
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(0.3, 64), echoAnalyzer());
+        pipeline.start();
+        try {
+            pipeline.submit("file_frame_0", new byte[]{0}, "audio/wav");
+            // Frame 1 never arrives; frame 2 reveals the gap.
+            FramePipeline.OutputHandle handle2 = pipeline.submit("file_frame_2",
+                    new byte[]{2}, "audio/wav");
+            OutputEnvelope output2 = handle2.await(5000);
+            assertNotNull(output2);
+            assertFalse(output2.dummy());
+
+            List<OutputEnvelope> emitted = pipeline.oq().emitted();
+            assertEquals(List.of(0, 1, 2),
+                    emitted.stream().map(OutputEnvelope::seq).toList());
+            assertTrue(emitted.get(1).dummy(),
+                    "the missing frame's slot must be filled with a dummy");
+            assertNotNull(pipeline.oq().warterFor(1),
+                    "a WARTER must wait for the missing frame");
+            assertTrue(pipeline.tracker().isMissing(1));
+        } finally {
+            pipeline.stop();
+        }
+    }
+}
