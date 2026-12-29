@@ -5,6 +5,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { debugLog, traceEvent } from '../utils/debug';
 import { colors } from '../config/uiConfig';
+import type { FrameOutcome, SyncLight } from './CallManager';
 import type { FrameAnalysisResult } from '../types/analysis';
 import { SAMPLE_RATE, FRAME_HOP_SEC, FRAME_HOP_SAMPLES, FRAME_WINDOW_SAMPLES, SESSION_DURATION_SEC, SESSION_DURATION_MS } from '../config/processingConfig';
 import { strings } from '../config/strings';
@@ -43,14 +44,16 @@ interface RecordButtonProps {
   playbackUrl: string | null;
   setPlaybackUrl: (url: string | null) => void;
   registerRequest?: (frameId: string, time: number) => void; // call right before sending a frame to the analyzer
-  resolveRequest?: (frameId: string, pitchHz: number | null, harmonicEnergy?: number) => void; // call once the analyzer responds (or fails)
+  resolveRequest?: (frameId: string, outcome: FrameOutcome) => void; // call once the OQ output arrives (data or dummy), or the request fails
+  syncLight?: SyncLight; // the single pipeline status light, derived by App from the frame registry
+  hasGaps?: boolean; // the registry holds at least one dummy slot (for the plain-language end-of-playback line)
   onPlaybackFrame?: (frame: number) => void;
   onSyncTime?: (timeSec: number) => void; // notify external visualizer to seek/play
   onForceNeedleReset?: (frac?: number) => void; // hard-reset needle (bypass smoothing)
   onPlay?: () => void; // notify parent that playback is (re)starting, e.g. to clear the pitch panel
 }
 
-const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay }) => {
+const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, syncLight = 'api', hasGaps = false, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay }) => {
   const [recording, setRecording] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -364,7 +367,7 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     const timeSec = hopIndex * FRAME_HOP_SEC;
     try {
   traceEvent({ kind: 'post_frame_start', hopIndex, timeSec });
-  if (registerRequest) registerRequest(frameId, timeSec); // start this frame's timeout clock before it leaves
+  if (registerRequest) registerRequest(frameId, timeSec); // register in the frame registry before it leaves
   const res = await fetch('/api/analyze_frame', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ frame_id: frameId, data: base64, filetype: 'audio/wav' })
@@ -373,24 +376,31 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
   traceEvent({ kind: 'post_frame_result', hopIndex, timeSec, status: res.status, json });
   debugLog('[RecordButton] sendFrame: sent', hopIndex, 'resp', json || res.status);
 
-  // app.py returns { frame_id, result: FrameAnalysisResult } (see backend/schemas.py /
-  // frontend/src/types/analysis.ts for the shared contract).
-  let pitchHz: number | null = null;
-  let harmonicEnergy: number | undefined;
-  if (json && !json.error && json.result) {
+  if (!resolveRequest) return;
+  // The response IS the OQ's output for this frame (backend-java
+  // OutputEnvelope): { frame_id, result: FrameAnalysisResult, dummy }.
+  // A dummy output is the OQ declaring the frame lost — the only such
+  // declaration there is (RF-07). Anything else that went wrong leaves the
+  // frame pending in the registry; the frontend never closes it itself
+  // (RF-11) and never substitutes a value for it.
+  if (json && (json.dummy === true || (json.result && json.result.dummy === true))) {
+    resolveRequest(frameId, { kind: 'dummy' });
+  } else if (!res.ok || !json || json.error || !json.result) {
+    resolveRequest(frameId, { kind: 'error', httpStatus: res.status });
+  } else {
     const result: FrameAnalysisResult = json.result;
-    if (typeof result.pitchHz === 'number' && isFinite(result.pitchHz) && result.pitchHz > 0) {
-      pitchHz = result.pitchHz;
-    }
-    if (typeof result.harmonicEnergy === 'number' && isFinite(result.harmonicEnergy)) {
-      harmonicEnergy = result.harmonicEnergy;
-    }
+    const pitchHz = (typeof result.pitchHz === 'number' && isFinite(result.pitchHz) && result.pitchHz > 0)
+      ? result.pitchHz
+      : null;
+    const harmonicEnergy = (typeof result.harmonicEnergy === 'number' && isFinite(result.harmonicEnergy))
+      ? result.harmonicEnergy
+      : undefined;
+    resolveRequest(frameId, { kind: 'data', pitchHz, harmonicEnergy });
   }
-  if (resolveRequest) resolveRequest(frameId, pitchHz, harmonicEnergy);
     } catch (e) {
   traceEvent({ kind: 'post_frame_error', hopIndex, timeSec, error: String(e) });
   debugLog('[RecordButton] sendFrame: error', e);
-  if (resolveRequest) resolveRequest(frameId, null); // request never completed; let CallManager fall back
+  if (resolveRequest) resolveRequest(frameId, { kind: 'error' }); // network-level failure: frame stays pending, API marked unavailable
     }
   }
 
@@ -420,14 +430,36 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
   const statusText = recording
     ? strings.recordButton.statusRecording
     : playing
-      ? strings.recordButton.statusPlaying
+      ? syncLight === 'waiting'
+        ? strings.recordButton.statusWaiting
+        : strings.recordButton.statusPlaying
       : ended
-        ? strings.recordButton.statusDone
+        ? hasGaps
+          ? strings.recordButton.statusDoneWithGaps
+          : strings.recordButton.statusDone
         : playbackUrl
           ? loadedFileName
             ? strings.recordButton.statusLoadedFile.replace('{name}', loadedFileName)
             : strings.recordButton.statusLoaded
           : strings.recordButton.statusReady;
+
+  // The single status light (Carlos, 2026-12-29), sitting in the status line
+  // — the only message channel (RF-32). It never blinks or animates (RF-20);
+  // its meaning is also its accessible label.
+  const lightColor = syncLight === 'insync'
+    ? colors.statusInSync
+    : syncLight === 'waiting'
+      ? colors.statusWaiting
+      : syncLight === 'noapi'
+        ? colors.statusNoApi
+        : colors.blue[500];
+  const lightLabel = syncLight === 'insync'
+    ? strings.recordButton.syncInSync
+    : syncLight === 'waiting'
+      ? strings.recordButton.syncWaiting
+      : syncLight === 'noapi'
+        ? strings.recordButton.syncNoApi
+        : strings.recordButton.syncApiAvailable;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -475,7 +507,15 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
         </button>
         <audio ref={audioRef} src={playbackUrl || undefined} autoPlay={false} style={{ display: showControls ? 'block' : 'none' }} controls={showControls} />
       </div>
-      <div aria-live="polite" style={{ fontSize: 13, color: colors.mutedText }}>{statusText}</div>
+      <div aria-live="polite" style={{ fontSize: 13, color: colors.mutedText, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span
+          role="img"
+          aria-label={lightLabel}
+          title={lightLabel}
+          style={{ width: 10, height: 10, borderRadius: '50%', background: lightColor, flex: '0 0 auto', display: 'inline-block' }}
+        />
+        <span>{statusText}</span>
+      </div>
       <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
         <label style={{ color: colors.mutedText, fontSize: 13, display: 'inline-flex', alignItems: 'center', minHeight: 32 }}>
           <input type="checkbox" style={{ accentColor: colors.blue[500] }} checked={showControls} onChange={e => setShowControls(e.target.checked)} /> {strings.recordButton.showAudioControls}

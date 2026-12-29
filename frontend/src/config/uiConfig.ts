@@ -48,6 +48,18 @@ export const colors = {
   mutedText: gray[600],
   tickText: gray[500],
 
+  // status light (single pipeline indicator in the status line, mandated by
+  // Carlos's decision of 2026-12-29: green = all up to date / needle in sync,
+  // yellow = waiting, blue = API available, red = no API available). Blue
+  // reuses the palette accent (blue[500] below); green/yellow/red are the one
+  // deliberate addition, ordered by that decision — they are used ONLY by
+  // this light, nowhere else. Gray mark for a waiting/dummy stretch reuses
+  // the existing gray scale (pendingMark = gray[300], no new color).
+  statusInSync: '#2e9e5b',
+  statusWaiting: '#d9a514',
+  statusNoApi: '#cf4b4b',
+  pendingMark: gray[300],
+
   // canvas drawing
   canvasBackground: '#ffffff',
   gridLine: gray[200],

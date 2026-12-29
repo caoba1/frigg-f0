@@ -11,6 +11,8 @@ import DebugLog from '../components/DebugLog';
 import {debugLog} from '../utils/debug';
 import { traceEvent } from '../utils/debug';
 import useCallManager from '../components/CallManager';
+import type { SyncLight } from '../components/CallManager';
+import { FRAME_HOP_SEC } from '../config/processingConfig';
 import { NEEDLE_SMOOTHING_TAU_MS, WAVEFORM_EMIT_INTERVAL_MS } from '../config/uiConfig';
 import { colors } from '../config/uiConfig';
 import { strings } from '../config/strings';
@@ -35,7 +37,22 @@ const App: React.FC = () => {
   const lastEmitRef = useRef<number | null>(null);
   const wsRef = React.useRef<any | null>(null);
 
-  const { pitches, registerRequest, resolveRequest, reset, mode: pitchMode, setMode: setPitchMode } = useCallManager();
+  const { frames, apiAvailable, registerRequest, resolveRequest, reset, mode: pitchMode, setMode: setPitchMode } = useCallManager();
+
+  // The single status light (Carlos, 2026-12-29), derived from the frame
+  // registry and API reachability: red when the API is unreachable, yellow
+  // while the needle has reached a frame whose OQ output is still pending,
+  // green when everything the needle has passed is resolved (needle in
+  // sync), blue when the API is available and nothing is in flight.
+  const needleTimeSec = playbackFrame >= 0 ? playbackFrame * FRAME_HOP_SEC : -1;
+  const syncLight: SyncLight = apiAvailable === false
+    ? 'noapi'
+    : (playbackFrame >= 0 && frames.some(f => f.state === 'pending' && f.timeSec <= needleTimeSec + 1e-9))
+      ? 'waiting'
+      : (frames.length > 0 || playbackFrame >= 0)
+        ? 'insync'
+        : 'api';
+  const hasGaps = frames.some(f => f.state === 'dummy');
 
   // smoothing loop for needle fraction (exponential smoothing)
   useEffect(() => {
@@ -68,7 +85,7 @@ const App: React.FC = () => {
   const handleSetWaveform = (w: Float32Array | null) => {
     debugLog('[App]', 'setWaveform called with', w ? w.length : null);
     setWaveform(w);
-    // reset pitches for a fresh recording
+    // reset the frame registry for a fresh recording
     reset();
   };
 
@@ -132,6 +149,8 @@ const App: React.FC = () => {
         setWaveform={handleSetWaveform}
         registerRequest={registerRequest}
         resolveRequest={resolveRequest}
+        syncLight={syncLight}
+        hasGaps={hasGaps}
         playbackUrl={playbackUrl}
         setPlaybackUrl={setPlaybackUrl}
         onPlaybackFrame={setPlaybackFrame} // updates
@@ -166,7 +185,7 @@ const App: React.FC = () => {
         emitIntervalMs={WAVEFORM_EMIT_INTERVAL_MS}
         showNeedle={true} />
       <PitchPanel
-        pitches={pitches}
+        frames={frames}
         playbackFrame={playbackFrame}
         needleFrac={needleFrac}    // <-- new
         pitchMode={pitchMode}
