@@ -46,7 +46,7 @@ interface RecordButtonProps {
   registerRequest?: (frameId: string, time: number) => void; // call right before sending a frame to the analyzer
   resolveRequest?: (frameId: string, outcome: FrameOutcome) => void; // call once the OQ output arrives (data or dummy), or the request fails
   syncLight?: SyncLight; // the single pipeline status light, derived by App from the frame registry
-  hasGaps?: boolean; // the registry holds at least one dummy slot (for the plain-language end-of-playback line)
+  hasGaps?: boolean; // the registry holds at least one dummy slot or a frame still pending unresolved (for the plain-language end-of-playback line)
   onPlaybackFrame?: (frame: number) => void;
   onSyncTime?: (timeSec: number) => void; // notify external visualizer to seek/play
   onForceNeedleReset?: (frac?: number) => void; // hard-reset needle (bypass smoothing)

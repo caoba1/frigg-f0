@@ -52,7 +52,14 @@ const App: React.FC = () => {
       : (frames.length > 0 || playbackFrame >= 0)
         ? 'insync'
         : 'api';
-  const hasGaps = frames.some(f => f.state === 'dummy');
+  // The end-of-playback line speaks of gaps when the registry holds a
+  // dummy (the OQ declared that frame lost) or a frame still pending that
+  // never resolved: at close, an eternal pending is also a hole in the
+  // story, and the closing line reuses the same existing gaps phrase for
+  // it (failure loop, recommendation (b), approved by Carlos 2026-12-29).
+  // This only feeds the closing line — the sync light's semantics are
+  // not touched.
+  const hasGaps = frames.some(f => f.state === 'dummy' || f.state === 'pending');
 
   // smoothing loop for needle fraction (exponential smoothing)
   useEffect(() => {
