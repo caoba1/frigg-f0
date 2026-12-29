@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js/dist/wavesurfer.esm.js';
 import SpectrogramPlugin from 'wavesurfer.js/dist/plugins/spectrogram.esm.js';
 import { debugLog } from '../utils/debug';
-import { colors, WAVEFORM_HEIGHT_PX, SPECTROGRAM_HEIGHT_PX, SPECTROGRAM_CONTAINER_HEIGHT_PX, WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS } from '../config/uiConfig';
+import { colors, WAVEFORM_HEIGHT_PX, SPECTROGRAM_HEIGHT_PX, SPECTROGRAM_CONTAINER_HEIGHT_PX, WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
 import { SAMPLE_RATE, FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { strings } from '../config/strings';
 
@@ -287,26 +287,17 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
     return () => { mounted = false; };
   }, [audioUrl, waveform]);
 
-  const radioLabelStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    minHeight: 32,
-    padding: '4px 8px',
-    fontSize: 14,
-    cursor: 'pointer',
-  };
-
   return (
     <div style={{ border: '1px solid ' + colors.panelBorder, borderRadius: 10, padding: 16, background: colors.panelBackground, position: 'relative' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
-        <div style={{ fontWeight: 600, fontSize: 16 }}>{strings.waveformPanel.heading}</div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 12, color: colors.mutedText }}>{strings.waveformPanel.groupLabel}</span>
-          <label style={radioLabelStyle}>
-            <input type="radio" name="display-mode" checked={displayMode === 'wave'} onChange={() => setDisplayMode && setDisplayMode('wave')} /> {strings.waveformPanel.modeWaveform}
+      <div style={panelHeaderRowStyle}>
+        <div style={panelTitleStyle}>{strings.waveformPanel.heading}</div>
+        <div role="group" aria-label={strings.waveformPanel.groupLabel} style={radioGroupStyle}>
+          <span style={radioGroupLabelStyle}>{strings.waveformPanel.groupLabel}</span>
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="display-mode" checked={displayMode === 'wave'} onChange={() => setDisplayMode && setDisplayMode('wave')} /> {strings.waveformPanel.modeWaveform}
           </label>
-          <label style={radioLabelStyle}>
-            <input type="radio" name="display-mode" checked={displayMode === 'spec'} onChange={() => setDisplayMode && setDisplayMode('spec')} /> {strings.waveformPanel.modeSpectrogram}
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="display-mode" checked={displayMode === 'spec'} onChange={() => setDisplayMode && setDisplayMode('spec')} /> {strings.waveformPanel.modeSpectrogram}
           </label>
         </div>
       </div>
@@ -320,7 +311,7 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
           <div style={{ position: 'relative', borderRadius: 6, overflow: 'hidden', display: displayMode === 'wave' ? 'block' : 'none' }}>
             <div ref={containerRef} />
             {/* overlay canvas positioned on top of WaveSurfer container */}
-            <canvas ref={overlayRef} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+            <canvas ref={overlayRef} aria-hidden="true" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
           </div>
 
           <div

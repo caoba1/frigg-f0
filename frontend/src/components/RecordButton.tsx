@@ -428,13 +428,14 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
   }, [sendDuringPlayback, waveformFull]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <button
           style={{
             height: 44,
             padding: '10px 24px',
-            fontSize: 18,
+            fontSize: 16,
+            fontWeight: 500,
             background: recording ? colors.buttonActiveBg : colors.buttonPrimaryBg,
             color: colors.buttonPrimaryText,
             border: 'none',
@@ -450,13 +451,13 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
           style={{
             height: 44,
             padding: '10px 24px',
-            fontSize: 18,
-            background: colors.buttonSecondaryBg,
-            color: colors.buttonPrimaryText,
+            fontSize: 16,
+            fontWeight: 500,
+            background: playbackUrl ? colors.buttonSecondaryBg : colors.gray[200],
+            color: playbackUrl ? colors.buttonPrimaryText : colors.gray[500],
             border: 'none',
             borderRadius: 8,
             cursor: playbackUrl ? 'pointer' : 'not-allowed',
-            opacity: playbackUrl ? 1 : 0.5,
           }}
           onClick={handlePlay}
           disabled={!playbackUrl}
@@ -465,7 +466,7 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
         </button>
         <input ref={fileInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleFileSelected} />
         <button
-          style={{ height: 44, padding: '10px 24px', fontSize: 16, background: colors.buttonMutedBg, color: colors.buttonPrimaryText, border: 'none', borderRadius: 8, cursor: 'pointer' }}
+          style={{ height: 44, padding: '10px 24px', fontSize: 16, fontWeight: 500, background: colors.gray[100], color: colors.bodyText, border: '1px solid ' + colors.border, borderRadius: 8, cursor: 'pointer' }}
           onClick={handleLoadClick}
         >
           {strings.recordButton.loadFile}
@@ -474,11 +475,11 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
       </div>
       <div aria-live="polite" style={{ fontSize: 13, color: colors.mutedText }}>{statusText}</div>
       <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-        <label style={{ color: colors.mutedText, fontSize: 13 }}>
-          <input type="checkbox" checked={showControls} onChange={e => setShowControls(e.target.checked)} /> {strings.recordButton.showAudioControls}
+        <label style={{ color: colors.mutedText, fontSize: 13, display: 'inline-flex', alignItems: 'center', minHeight: 32 }}>
+          <input type="checkbox" style={{ accentColor: colors.blue[500] }} checked={showControls} onChange={e => setShowControls(e.target.checked)} /> {strings.recordButton.showAudioControls}
         </label>
-        <label style={{ color: colors.mutedText, fontSize: 13 }}>
-          <input type="checkbox" checked={sendDuringPlayback} onChange={e => setSendDuringPlayback(e.target.checked)} /> {strings.recordButton.sendFramesDuringPlayback}
+        <label style={{ color: colors.mutedText, fontSize: 13, display: 'inline-flex', alignItems: 'center', minHeight: 32 }}>
+          <input type="checkbox" style={{ accentColor: colors.blue[500] }} checked={sendDuringPlayback} onChange={e => setSendDuringPlayback(e.target.checked)} /> {strings.recordButton.sendFramesDuringPlayback}
         </label>
         {loadedFileName ? <div style={{ fontSize: 13, color: colors.mutedText }}>{strings.recordButton.loadedFilePrefix}{loadedFileName}</div> : null}
       </div>

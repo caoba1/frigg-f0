@@ -13,7 +13,7 @@ const ConfigPanel: React.FC = () => {
   const [open, setOpen] = useState<boolean>(false);
 
   return (
-    <div style={{ border: '2px solid ' + colors.configBorder, borderRadius: 10, background: colors.configBackground }}>
+    <div style={{ border: '1px solid ' + colors.border, borderRadius: 10, background: colors.white }}>
       <button
         type="button"
         aria-expanded={open}
@@ -25,11 +25,11 @@ const ConfigPanel: React.FC = () => {
           fontWeight: 600,
           fontSize: 16,
           fontFamily: 'inherit',
-          padding: 12,
+          padding: '12px 16px',
           cursor: 'pointer',
           border: 'none',
-          borderBottom: open ? ('1px solid ' + colors.configBorder) : 'none',
-          background: colors.configBackground,
+          borderBottom: open ? ('1px solid ' + colors.border) : 'none',
+          background: colors.white,
           borderRadius: open ? '10px 10px 0 0' : 10,
           color: colors.bodyText,
         }}

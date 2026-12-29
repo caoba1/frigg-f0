@@ -16,14 +16,14 @@ export const strings = {
   // (kept in sync with index.html's static <title> at runtime).
   appTitle: 'Pitch Extraction Demo',
   // One calm line under the title saying what the app does, in plain words.
-  appSubtitle: 'Graba o carga un audio, reprodúcelo y observa su pitch',
+  appSubtitle: 'Reprodúcelo y observa su pitch',
 
   waveformPanel: {
     heading: 'Waveform',
     groupLabel: 'Vista:',
     modeWaveform: 'Waveform',
     modeSpectrogram: 'Spectrogram',
-    emptyNotice: 'Graba 6 segundos o carga un archivo de audio',
+    emptyNotice: 'Sin audio todavía',
   },
 
   pitchPanel: {
@@ -32,8 +32,8 @@ export const strings = {
     modePeak: 'Peak of Sp.',
     modeYin: 'YIN',
     modeOwn: 'OWN',
-    methodHint: 'Método de detección del pitch. YIN es el recomendado para empezar.',
     emptyNotice: 'El contorno de pitch aparecerá al reproducir',
+    canvasLabel: 'Contorno de pitch: frecuencia en hercios frente a tiempo, de 0 a 6 segundos',
   },
 
   recordButton: {
@@ -41,7 +41,7 @@ export const strings = {
     stop: 'Stop',
     play: 'Play',
     loadFile: 'Load file',
-    showAudioControls: 'Show audio controls',
+    showAudioControls: 'Mostrar controles de audio',
     sendFramesDuringPlayback: 'Analizar mientras se reproduce',
     loadedFilePrefix: 'Loaded: ',
     openInNewTab: 'Open in new tab',
@@ -52,10 +52,6 @@ export const strings = {
     statusLoaded: 'Audio listo. Pulsa Play para reproducirlo y ver su pitch.',
     statusPlaying: 'Reproduciendo y analizando…',
     statusDone: 'Reproducción terminada.',
-  },
-
-  debugTools: {
-    heading: 'Herramientas de depuración',
   },
 
   configPanel: {

@@ -20,7 +20,7 @@ const DebugLog: React.FC = () => {
     return unsub;
   }, []);
   return (
-    <div style={{ border: '1px solid ' + colors.border, borderRadius: 8, padding: 8, background: colors.white }}>
+    <div style={{ border: '1px solid ' + colors.border, borderRadius: 10, background: colors.white }}>
       <button
         type="button"
         aria-expanded={open}
@@ -30,9 +30,9 @@ const DebugLog: React.FC = () => {
           width: '100%',
           textAlign: 'left',
           fontWeight: 600,
-          fontSize: 14,
+          fontSize: 16,
           fontFamily: 'inherit',
-          padding: '4px 0',
+          padding: '12px 16px',
           cursor: 'pointer',
           border: 'none',
           background: 'none',
@@ -48,7 +48,7 @@ const DebugLog: React.FC = () => {
         {strings.debugLog.heading}
       </button>
       {open && (
-        <div style={{ maxHeight: 200, overflow: 'auto', fontFamily: 'monospace', fontSize: 12, marginTop: 6 }}>
+        <div style={{ maxHeight: 200, overflow: 'auto', fontFamily: 'monospace', fontSize: 12, padding: '0 16px 12px' }}>
           {lines.slice().reverse().map((l, i) => <div key={i} style={{ opacity: 0.95 }}>{l}</div>)}
         </div>
       )}

@@ -4,7 +4,7 @@
 
 import React, { useRef, useEffect, useState } from 'react';
 import { debugLog } from '../utils/debug';
-import { colors, PITCH_AXIS_MIN_HZ, PITCH_AXIS_MAX_HZ, PITCH_CANVAS_HEIGHT_PX, DEFAULT_PITCH_MODE } from '../config/uiConfig';
+import { colors, PITCH_AXIS_MIN_HZ, PITCH_AXIS_MAX_HZ, PITCH_CANVAS_HEIGHT_PX, DEFAULT_PITCH_MODE, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
 import { FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { strings } from '../config/strings';
 
@@ -157,37 +157,30 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     debugLog('[PitchPanel] draw', { pitchesLen: pitches.length, startSec, endSec, pxMarker });
   }, [pitches, playbackFrame, needleFrac, minFreq, maxFreq, showNeedle]);
 
-  const radioLabelStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    minHeight: 32,
-    padding: '4px 8px',
-    fontSize: 14,
-    cursor: 'pointer',
-  };
   const hasPitches = pitches.length > 0;
 
   return (
     <div style={{ border: `1px solid ${colors.panelBorder}`, borderRadius: 10, padding: 16, background: colors.panelBackground, position: 'relative' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ fontWeight: 600, fontSize: 16 }}>{strings.pitchPanel.heading}</div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 12, color: colors.mutedText }}>{strings.pitchPanel.groupLabel}</span>
-          <label style={radioLabelStyle}>
-            <input type="radio" name="pitch-mode" checked={pitchMode === 'peak'} onChange={() => setPitchMode && setPitchMode('peak')} /> {strings.pitchPanel.modePeak}
+      <div style={panelHeaderRowStyle}>
+        <div style={panelTitleStyle}>{strings.pitchPanel.heading}</div>
+        <div role="group" aria-label={strings.pitchPanel.groupLabel} style={radioGroupStyle}>
+          <span style={radioGroupLabelStyle}>{strings.pitchPanel.groupLabel}</span>
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="pitch-mode" checked={pitchMode === 'peak'} onChange={() => setPitchMode && setPitchMode('peak')} /> {strings.pitchPanel.modePeak}
           </label>
-          <label style={radioLabelStyle}>
-            <input type="radio" name="pitch-mode" checked={pitchMode === 'yin'} onChange={() => setPitchMode && setPitchMode('yin')} /> {strings.pitchPanel.modeYin}
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="pitch-mode" checked={pitchMode === 'yin'} onChange={() => setPitchMode && setPitchMode('yin')} /> {strings.pitchPanel.modeYin}
           </label>
-          <label style={radioLabelStyle}>
-            <input type="radio" name="pitch-mode" checked={pitchMode === 'rnd'} onChange={() => setPitchMode && setPitchMode('rnd')} /> {strings.pitchPanel.modeOwn}
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="pitch-mode" checked={pitchMode === 'rnd'} onChange={() => setPitchMode && setPitchMode('rnd')} /> {strings.pitchPanel.modeOwn}
           </label>
         </div>
       </div>
-      <div style={{ fontSize: 13, color: colors.mutedText, margin: '2px 0 8px' }}>{strings.pitchPanel.methodHint}</div>
       {hasPitches ? (
         <canvas
           ref={canvasRef}
+          role="img"
+          aria-label={strings.pitchPanel.canvasLabel}
           style={{ display: 'block', borderRadius: 6, marginBottom: 8, width: '100%', height: PITCH_CANVAS_HEIGHT_PX }}
         />
       ) : (

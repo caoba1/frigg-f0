@@ -115,9 +115,11 @@ const App: React.FC = () => {
 
   const debugToolButtonStyle: React.CSSProperties = {
     padding: '6px 10px',
-    fontSize: 13,
+    fontSize: 12,
     borderRadius: 6,
     color: colors.mutedText,
+    background: 'transparent',
+    border: '1px solid ' + colors.border,
   };
 
   return (
@@ -171,23 +173,24 @@ const App: React.FC = () => {
         setPitchMode={setPitchMode}
         showNeedle={true} />
       <ConfigPanel />
-      <DebugLog />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 13, color: colors.mutedText }}>{strings.debugTools.heading}:</span>
-        <button
-          style={debugToolButtonStyle}
-          onClick={() => { if (playbackUrl) window.open(playbackUrl, '_blank'); }}
-          disabled={!playbackUrl}
-        >
-          {strings.recordButton.openInNewTab}
-        </button>
-        <button
-          style={debugToolButtonStyle}
-          onClick={handleTestPlay}
-          disabled={!playbackUrl}
-        >
-          {strings.recordButton.testPlay}
-        </button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <DebugLog />
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            style={{ ...debugToolButtonStyle, opacity: playbackUrl ? 1 : 0.5, cursor: playbackUrl ? 'pointer' : 'not-allowed' }}
+            onClick={() => { if (playbackUrl) window.open(playbackUrl, '_blank'); }}
+            disabled={!playbackUrl}
+          >
+            {strings.recordButton.openInNewTab}
+          </button>
+          <button
+            style={{ ...debugToolButtonStyle, opacity: playbackUrl ? 1 : 0.5, cursor: playbackUrl ? 'pointer' : 'not-allowed' }}
+            onClick={handleTestPlay}
+            disabled={!playbackUrl}
+          >
+            {strings.recordButton.testPlay}
+          </button>
+        </div>
       </div>
     </div>
   );
