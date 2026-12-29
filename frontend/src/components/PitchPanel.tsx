@@ -4,7 +4,7 @@
 
 import React, { useRef, useEffect, useState } from 'react';
 import { debugLog } from '../utils/debug';
-import { colors, PITCH_AXIS_MIN_HZ, PITCH_AXIS_MAX_HZ, PITCH_CANVAS_HEIGHT_PX, DEFAULT_PITCH_MODE, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
+import { colors, PITCH_AXIS_MIN_HZ, PITCH_AXIS_MAX_HZ, PITCH_CANVAS_HEIGHT_PX, DEFAULT_PITCH_MODE, PLOT_LEFT_PX, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
 import { FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { strings } from '../config/strings';
 
@@ -51,11 +51,12 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
   // Full redraw every time: the window scrolls with playback, so a point drawn once and
   // never revisited (the old incremental/accumulation approach) would be skipped forever
   // if it fell outside the window on the frame it first arrived.
-  // Layout: a fixed 44px left margin is reserved for the Hz labels (drawn right-aligned
-  // inside it, never over the grid), and the plot area starts after it. Hz ticks are
-  // round values (0, 200, ..., 1000) and time ticks are 0/2/4/6 s, so no two labels
-  // ever compete for the same space.
-  const PLOT_LEFT_PX = 44;
+  // Layout: a fixed left margin (PLOT_LEFT_PX, shared with WaveformPanel so both
+  // panels share one time origin) is reserved for the Hz labels, drawn right-aligned
+  // inside it, never over the grid. Hz ticks are round values (0, 200, ..., 1000)
+  // and time ticks are 0/2/4/6 s, so no two labels ever compete for the same space.
+  // The bottom 18px are reserved for the time labels: frequencies map over h - 18,
+  // so the 0 Hz line never touches them.
   useEffect(() => {
     const cnv = canvasRef.current;
     if (!cnv) return;
@@ -78,6 +79,7 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     const startSec = 0;
     const endSec = WINDOW_SECONDS;
     const plotW = Math.max(0, w - PLOT_LEFT_PX);
+    const plotH = Math.max(0, h - 18); // bottom strip reserved for the time labels
     const timeToX = (t: number) => PLOT_LEFT_PX + ((t - startSec) / WINDOW_SECONDS) * plotW;
 
     // background + grid
@@ -98,14 +100,14 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
       vctx.lineTo(xTick, h - 8);
       vctx.stroke();
       vctx.textAlign = t === 0 ? 'left' : 'center';
-      vctx.fillText(`${t}s`, t === 0 ? xTick + 2 : xTick, h - 12);
+      vctx.fillText(`${t}s`, t === 0 ? xTick + 2 : xTick, h - 5);
     }
     vctx.textAlign = 'left';
 
     // Hz ticks on the y-axis at round values, labels right-aligned in the margin
     for (const freq of [0, 200, 400, 600, 800, 1000]) {
       if (freq > maxFreq) continue;
-      const yTick = freqToY(freq, h);
+      const yTick = freqToY(freq, plotH);
       vctx.strokeStyle = colors.gridLine;
       vctx.beginPath();
       vctx.moveTo(PLOT_LEFT_PX, yTick + 0.5);
@@ -122,7 +124,7 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     for (const p of pitches) {
       if (!p || p.time < startSec || p.time > endSec) { prev = null; continue; }
       const x = timeToX(p.time);
-      const y = freqToY(p.pitchHz, h);
+      const y = freqToY(p.pitchHz, plotH);
       if (prev) {
         vctx.strokeStyle = colors.pitchLine;
         vctx.lineWidth = 1.5;
@@ -176,18 +178,19 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
           </label>
         </div>
       </div>
-      {hasPitches ? (
+      <div style={{ position: 'relative', marginBottom: 8 }}>
         <canvas
           ref={canvasRef}
           role="img"
           aria-label={strings.pitchPanel.canvasLabel}
-          style={{ display: 'block', borderRadius: 6, marginBottom: 8, width: '100%', height: PITCH_CANVAS_HEIGHT_PX }}
+          style={{ display: 'block', borderRadius: 6, width: '100%', height: PITCH_CANVAS_HEIGHT_PX }}
         />
-      ) : (
-        <div style={{ height: PITCH_CANVAS_HEIGHT_PX, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.mutedText, fontSize: 14, textAlign: 'center', padding: '0 16px', marginBottom: 8 }}>
-          {strings.pitchPanel.emptyNotice}
-        </div>
-      )}
+        {!hasPitches && (
+          <div style={{ position: 'absolute', top: 0, bottom: 0, left: PLOT_LEFT_PX, right: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.mutedText, fontSize: 14, textAlign: 'center', padding: '0 16px', pointerEvents: 'none' }}>
+            {strings.pitchPanel.emptyNotice}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -16,51 +16,52 @@ export const strings = {
   // (kept in sync with index.html's static <title> at runtime).
   appTitle: 'Pitch Extraction Demo',
   // One calm line under the title saying what the app does, in plain words.
-  appSubtitle: 'Reprodúcelo y observa su pitch',
+  appSubtitle: 'El pitch es la altura de un sonido. Graba tu voz o una nota y míralo al reproducir.',
 
   waveformPanel: {
-    heading: 'Waveform',
+    heading: 'Forma de onda',
     groupLabel: 'Vista:',
-    modeWaveform: 'Waveform',
-    modeSpectrogram: 'Spectrogram',
+    modeWaveform: 'Forma de onda',
+    modeSpectrogram: 'Espectrograma',
     emptyNotice: 'Sin audio todavía',
   },
 
   pitchPanel: {
     heading: 'Pitch',
     groupLabel: 'Método:',
-    modePeak: 'Peak of Sp.',
+    modePeak: 'Pico espectral',
     modeYin: 'YIN',
-    modeOwn: 'OWN',
+    modeOwn: 'Propio',
     emptyNotice: 'El contorno de pitch aparecerá al reproducir',
     canvasLabel: 'Contorno de pitch: frecuencia en hercios frente a tiempo, de 0 a 6 segundos',
   },
 
   recordButton: {
-    record: 'Record',
-    stop: 'Stop',
-    play: 'Play',
-    loadFile: 'Load file',
+    record: 'Grabar',
+    stop: 'Detener',
+    play: 'Reproducir',
+    loadFile: 'Cargar archivo',
     showAudioControls: 'Mostrar controles de audio',
     sendFramesDuringPlayback: 'Analizar mientras se reproduce',
-    loadedFilePrefix: 'Loaded: ',
-    openInNewTab: 'Open in new tab',
-    testPlay: 'Test Play (new Audio)',
+    loadedFilePrefix: 'Cargado: ',
+    openInNewTab: 'Abrir en una pestaña nueva',
+    testPlay: 'Probar reproducción (Audio nuevo)',
     // Plain-language status line shown under the transport controls.
     statusReady: 'Listo. Graba 6 segundos o carga un archivo de audio.',
     statusRecording: 'Grabando… habla, canta o toca ahora.',
-    statusLoaded: 'Audio listo. Pulsa Play para reproducirlo y ver su pitch.',
+    statusLoaded: 'Audio listo. Pulsa Reproducir para ver su pitch.',
+    statusLoadedFile: 'Audio listo: {name}. Pulsa Reproducir para ver su pitch.',
     statusPlaying: 'Reproduciendo y analizando…',
     statusDone: 'Reproducción terminada.',
   },
 
   configPanel: {
     collapseToggle: '›', // chevron shown before "heading" in the clickable header (rotates when open)
-    heading: 'Configuration',
+    heading: 'Configuración',
     emptyNotice: 'Nada que ajustar por ahora.',
   },
 
   debugLog: {
-    heading: 'Debug log',
+    heading: 'Registro de depuración',
   },
 };

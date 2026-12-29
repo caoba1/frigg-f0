@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js/dist/wavesurfer.esm.js';
 import SpectrogramPlugin from 'wavesurfer.js/dist/plugins/spectrogram.esm.js';
 import { debugLog } from '../utils/debug';
-import { colors, WAVEFORM_HEIGHT_PX, SPECTROGRAM_HEIGHT_PX, SPECTROGRAM_CONTAINER_HEIGHT_PX, WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
+import { colors, WAVEFORM_HEIGHT_PX, SPECTROGRAM_HEIGHT_PX, SPECTROGRAM_CONTAINER_HEIGHT_PX, WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS, PLOT_LEFT_PX, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
 import { SAMPLE_RATE, FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { strings } from '../config/strings';
 
@@ -89,7 +89,7 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
     if (displayMode === 'spec') {
       plugins.push(SpectrogramPlugin.create({
         container: spectRef.current || document.createElement('div'),
-        labels: true,
+        labels: false,
         height: SPECTROGRAM_HEIGHT_PX,
       }));
     }
@@ -303,12 +303,17 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
       </div>
 
       {!hasAudio ? (
-        <div style={{ height: WAVEFORM_HEIGHT_PX, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.mutedText, fontSize: 14, textAlign: 'center', padding: '0 16px' }}>
-          {strings.waveformPanel.emptyNotice}
+        <div style={{ height: WAVEFORM_HEIGHT_PX, position: 'relative' }}>
+          {/* central baseline in the shared plot area, so the empty panel already
+              shows where the sound will live */}
+          <div style={{ position: 'absolute', left: PLOT_LEFT_PX, right: 0, top: '50%', height: 1, background: colors.gridLine }} />
+          <div style={{ marginLeft: PLOT_LEFT_PX, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.mutedText, fontSize: 14, textAlign: 'center', padding: '0 16px' }}>
+            {strings.waveformPanel.emptyNotice}
+          </div>
         </div>
       ) : (
         <>
-          <div style={{ position: 'relative', borderRadius: 6, overflow: 'hidden', display: displayMode === 'wave' ? 'block' : 'none' }}>
+          <div style={{ position: 'relative', borderRadius: 6, overflow: 'hidden', marginLeft: PLOT_LEFT_PX, display: displayMode === 'wave' ? 'block' : 'none' }}>
             <div ref={containerRef} />
             {/* overlay canvas positioned on top of WaveSurfer container */}
             <canvas ref={overlayRef} aria-hidden="true" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
@@ -316,10 +321,29 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
 
           <div
             ref={spectRef}
-            style={{ marginTop: 8, background: colors.spectrogramBackground, height: SPECTROGRAM_CONTAINER_HEIGHT_PX, display: displayMode === 'spec' ? 'block' : 'none' }}
+            style={{ marginTop: 8, marginLeft: PLOT_LEFT_PX, background: colors.spectrogramBackground, height: SPECTROGRAM_CONTAINER_HEIGHT_PX, display: displayMode === 'spec' ? 'block' : 'none' }}
           />
         </>
       )}
+
+      {/* shared time scale under the plot area, aligned with the pitch panel's own
+          time row: same left margin, same 0/2/4/6 s marks, in every state */}
+      <div style={{ position: 'relative', height: 16, marginTop: 4, marginLeft: PLOT_LEFT_PX }}>
+        {[0, 2, 4, 6].filter(t => t <= DISPLAY_SECONDS).map(t => (
+          <span
+            key={t}
+            style={{
+              position: 'absolute',
+              left: `${(t / DISPLAY_SECONDS) * 100}%`,
+              transform: t === 0 ? 'translateX(2px)' : t >= DISPLAY_SECONDS ? 'translateX(-100%)' : 'translateX(-50%)',
+              fontSize: 11,
+              color: colors.tickText,
+            }}
+          >
+            {t}s
+          </span>
+        ))}
+      </div>
     </div>
   );
 };

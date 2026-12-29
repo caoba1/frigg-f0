@@ -233,16 +233,6 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     };
   }, []);
 
-  const statusText = recording
-    ? strings.recordButton.statusRecording
-    : playing
-      ? strings.recordButton.statusPlaying
-      : ended
-        ? strings.recordButton.statusDone
-        : playbackUrl
-          ? strings.recordButton.statusLoaded
-          : strings.recordButton.statusReady;
-
   const handlePlay = async () => {
     if (!audioRef.current) {
       debugLog('[RecordButton] handlePlay: audioRef missing');
@@ -427,6 +417,18 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     return () => audio.removeEventListener('timeupdate', onTime);
   }, [sendDuringPlayback, waveformFull]);
 
+  const statusText = recording
+    ? strings.recordButton.statusRecording
+    : playing
+      ? strings.recordButton.statusPlaying
+      : ended
+        ? strings.recordButton.statusDone
+        : playbackUrl
+          ? loadedFileName
+            ? strings.recordButton.statusLoadedFile.replace('{name}', loadedFileName)
+            : strings.recordButton.statusLoaded
+          : strings.recordButton.statusReady;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -481,7 +483,6 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
         <label style={{ color: colors.mutedText, fontSize: 13, display: 'inline-flex', alignItems: 'center', minHeight: 32 }}>
           <input type="checkbox" style={{ accentColor: colors.blue[500] }} checked={sendDuringPlayback} onChange={e => setSendDuringPlayback(e.target.checked)} /> {strings.recordButton.sendFramesDuringPlayback}
         </label>
-        {loadedFileName ? <div style={{ fontSize: 13, color: colors.mutedText }}>{strings.recordButton.loadedFilePrefix}{loadedFileName}</div> : null}
       </div>
   {/* Panels moved to App.tsx to avoid duplicated UI; RecordButton exposes waveform/pitch via props */}
     </div>

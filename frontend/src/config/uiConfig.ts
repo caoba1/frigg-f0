@@ -77,6 +77,7 @@ export const WAVEFORM_HEIGHT_PX = 120; // WaveSurfer's own waveform canvas
 export const SPECTROGRAM_HEIGHT_PX = 80; // WaveSurfer spectrogram plugin canvas
 export const SPECTROGRAM_CONTAINER_HEIGHT_PX = 120; // wrapper div around the spectrogram canvas (matches WAVEFORM_HEIGHT_PX so switching views doesn't shift the layout)
 export const PITCH_CANVAS_HEIGHT_PX = 120; // PitchPanel's own canvas
+export const PLOT_LEFT_PX = 44; // left margin reserved for the pitch Hz labels; the waveform plot starts at the same x so both panels share one time origin
 
 // ---- Pitch display axis (Y axis bounds shown in PitchPanel) -----------------
 // Purely cosmetic chart bounds — not the same as the backend's actual pitch
