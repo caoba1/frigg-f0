@@ -4,8 +4,10 @@
 
 // The three pitch methods whose point sets the history display shows
 // (Carlos, 2026-12-29, fourth batch): 'peak' = spectral peaks, 'yin' = YIN,
-// 'rnd' = the product's own estimator ("Propio" in strings.ts; the key is a
-// legacy name kept so stored state and the radio group don't churn).
+// 'rnd' = the ACF-ZCR estimator ("ACF-ZCR" in strings.ts — autocorrelation
+// with the zero-crossing fallback; Carlos named it ACF-ZCR on 2026-12-29,
+// it is not called "Propio". The key is a legacy name kept so stored state
+// and the radio group don't churn).
 export type PitchMethod = 'peak' | 'yin' | 'rnd';
 
 // Mirrors backend/schemas.py FrameAnalysisResult — keep both in sync manually
@@ -30,7 +32,7 @@ export interface FrameAnalysisResult {
   // dependency handed to the backend loop.
   pitchPeakHz?: number | null;
   pitchYinHz?: number | null;
-  pitchOwnHz?: number | null;
+  pitchAcfZcrHz?: number | null;
 }
 
 // One slot of the frontend frame registry (RF-03): the single source that
@@ -50,5 +52,5 @@ export interface FrameSlot {
   // RecordButton when the result carried no per-method field at all).
   pitchPeakHz?: number;
   pitchYinHz?: number;
-  pitchOwnHz?: number;
+  pitchAcfZcrHz?: number;
 }
