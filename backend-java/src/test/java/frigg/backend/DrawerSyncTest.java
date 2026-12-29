@@ -71,4 +71,32 @@ class DrawerSyncTest {
         assertTrue(sync.awaitCollected(3, 1000));
         assertEquals(0, sync.waitingCount());
     }
+
+    @Test
+    void forgetBelowReleasesCollectedOutputsButNeverUncollectedOnes()
+            throws InterruptedException {
+        DrawerSync sync = new DrawerSync();
+        for (int seq = 0; seq < 6; seq++) {
+            sync.offer(envelope(seq));
+        }
+        // The drawer collects 0..4; 5 stays waiting for the drawer.
+        for (int seq = 0; seq < 5; seq++) {
+            assertNotNull(sync.awaitFrame(seq, 1000));
+        }
+        sync.forgetBelow(5);
+
+        assertEquals(1, sync.offeredCount(),
+                "only the uncollected output survives retention");
+        assertTrue(sync.isWaitingForDrawer(5),
+                "an output still waiting for the drawer is never forgotten");
+        assertNotNull(sync.awaitFrame(5, 1000),
+                "the waiting output can still be collected after retention");
+        // A collected-and-forgotten frame is gone for good: asking again
+        // returns at once instead of waiting for something that will never
+        // be offered again.
+        long start = System.currentTimeMillis();
+        assertNull(sync.awaitFrame(2, 5000));
+        assertTrue(System.currentTimeMillis() - start < 1000,
+                "a forgotten frame must not keep the drawer waiting");
+    }
 }

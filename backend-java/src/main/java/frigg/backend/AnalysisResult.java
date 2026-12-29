@@ -42,6 +42,20 @@ public final class AnalysisResult {
                         + timeoutSeconds + " s", true);
     }
 
+    /**
+     * A compact, human-readable rendering of what this result says — "lo
+     * que el PF quería decir". The WARTER writes this to the log before
+     * discarding a late frame (Carlos's decision, 2026-12-29): the delay is
+     * measured and the discarded information is preserved in the log.
+     */
+    public String describe() {
+        if (error != null) {
+            return "error=" + error;
+        }
+        return "pitchHz=" + pitchHz + ", energy=" + energy
+                + ", harmonicEnergy=" + harmonicEnergy + ", detected=" + detected;
+    }
+
     public String toJson() {
         StringBuilder sb = new StringBuilder(96);
         sb.append('{');

@@ -11,9 +11,12 @@ import java.util.logging.Logger;
  * A WARTER (specification point 4.2): spawned by the OQ when a frame's
  * result did not arrive in time and a dummy went out instead. The WARTER
  * waits for that one frame. When the frame finally arrives, the WARTER logs
- * how long it was delayed, discards it, and disintegrates. It can also be
- * disintegrated from outside (pool overflow, shutdown), which ends it
- * without the frame.
+ * how long it was delayed AND what the frame wanted to say — the content of
+ * its result — then discards it and disintegrates (Carlos's decision,
+ * 2026-12-29: the delay is measured, and the information the WARTER throws
+ * away is also valid, so the log keeps it before the PF is killed). It can
+ * also be disintegrated from outside (pool overflow, shutdown), which ends
+ * it without the frame.
  */
 public final class Warter implements Runnable {
 
@@ -69,8 +72,9 @@ public final class Warter implements Runnable {
                 delaySeconds = delay;
                 LOG.info(String.format(
                         "WARTER seq=%d: the late frame finally arrived %.3f s after "
-                                + "its deadline — discarding it and disintegrating",
-                        seq, delay));
+                                + "its deadline; what it wanted to say: [%s] — "
+                                + "discarding it and disintegrating",
+                        seq, delay, arrived.describe()));
             } else if (wasDisintegrated) {
                 LOG.info("WARTER seq=" + seq
                         + ": disintegrated without the frame ever arriving");
@@ -115,6 +119,15 @@ public final class Warter implements Runnable {
     /** Seconds the frame was late past its deadline, once it arrived. */
     public Double delaySeconds() {
         return delaySeconds;
+    }
+
+    /** The late frame's result once it arrived (what the PF wanted to say),
+     *  or null if it never arrived. Kept so the discarded content stays
+     *  inspectable after the WARTER logged it. */
+    public AnalysisResult lateResult() {
+        synchronized (lock) {
+            return lateResult;
+        }
     }
 
     /** Waits up to {@code millis} for this WARTER to end. */

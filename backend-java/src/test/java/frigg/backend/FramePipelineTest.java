@@ -305,4 +305,51 @@ class FramePipelineTest {
             pipeline.stop();
         }
     }
+
+    // --- Carlos's decisions, 2026-12-29 (backend-decisiones loop, round 1) ---
+
+    @Test
+    void pipelineRetentionIsTheNfpWindow() throws InterruptedException {
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), echoAnalyzer());
+        pipeline.start();
+        try {
+            int frames = 20;
+            FramePipeline.OutputHandle[] handles =
+                    new FramePipeline.OutputHandle[frames];
+            for (int seq = 0; seq < frames; seq++) {
+                handles[seq] = pipeline.submit("file_frame_" + seq,
+                        new byte[]{(byte) seq}, "audio/wav");
+            }
+            for (int seq = 0; seq < frames; seq++) {
+                assertNotNull(handles[seq].await(5000));
+            }
+            // The last frame processed is 19; the tracker's memory of the
+            // past is exactly the NFP window (6) behind it.
+            assertTrue(TestSupport.awaitTrue(
+                    () -> pipeline.tracker().forgottenBelow() >= frames - 1 - 6, 3000),
+                    "the tracker forgets everything older than the NFP window");
+            assertTrue(pipeline.tracker().size() <= 7,
+                    "tracker records stay within the window, kept="
+                            + pipeline.tracker().size());
+            assertTrue(pipeline.oq().emitted().size() <= 7,
+                    "emitted envelopes stay within the window, kept="
+                            + pipeline.oq().emitted().size());
+            assertFalse(pipeline.tracker().isMissing(0),
+                    "a forgotten frame is not a missing frame");
+        } finally {
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void submitAfterStopFailsLoudlyInsteadOfQueueingForever() {
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), echoAnalyzer());
+        pipeline.start();
+        pipeline.stop();
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> pipeline.submit("file_frame_0", new byte[]{0}, "audio/wav"),
+                "submitting to a stopped pipeline must fail at once (L4-8)");
+        assertTrue(error.getMessage().contains("stopped"),
+                "the error says why: " + error.getMessage());
+    }
 }
