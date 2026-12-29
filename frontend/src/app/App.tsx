@@ -12,6 +12,7 @@ import {debugLog} from '../utils/debug';
 import { traceEvent } from '../utils/debug';
 import useCallManager from '../components/CallManager';
 import { NEEDLE_SMOOTHING_TAU_MS, WAVEFORM_EMIT_INTERVAL_MS } from '../config/uiConfig';
+import { colors } from '../config/uiConfig';
 import { strings } from '../config/strings';
 
 
@@ -21,9 +22,12 @@ import { strings } from '../config/strings';
 const App: React.FC = () => {
   const [waveform, setWaveform] = useState<Float32Array | null>(null);
   const [displayMode, setDisplayMode] = useState<'wave' | 'spec'>('wave');
-  
+  // playbackUrl is owned here (not inside RecordButton) so the debug tools
+  // rendered next to the DebugLog can act on the current recording too.
+  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+
   // managed by call manager
-  
+
   const [playbackFrame, setPlaybackFrame] = useState<number>(-1);
   const [needleFrac, setNeedleFrac] = useState<number | null>(null);
   const rawNeedleRef = useRef<number | null>(null);
@@ -60,7 +64,7 @@ const App: React.FC = () => {
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, []);
-  
+
   const handleSetWaveform = (w: Float32Array | null) => {
     debugLog('[App]', 'setWaveform called with', w ? w.length : null);
     setWaveform(w);
@@ -88,30 +92,49 @@ const App: React.FC = () => {
     document.title = strings.appTitle;
   }, []);
 
+  // Debug tools (moved out of the main control row): they act on the current
+  // recording but belong with the DebugLog, not with the record/play flow.
+  const handleTestPlay = async () => {
+    if (!playbackUrl) return;
+    try {
+      debugLog('[App] testPlay: creating new Audio instance', { playbackUrl });
+      const a = new Audio(playbackUrl);
+      a.addEventListener('loadedmetadata', () => debugLog('[App] testPlay: loadedmetadata', { duration: a.duration }));
+      a.addEventListener('play', () => debugLog('[App] testPlay: play event'));
+      a.addEventListener('pause', () => debugLog('[App] testPlay: pause event'));
+      a.addEventListener('error', () => debugLog('[App] testPlay: error', a.error));
+      const p = a.play();
+      if (p && typeof p.then === 'function') {
+        await p;
+        debugLog('[App] testPlay: play() resolved', { paused: a.paused, currentTime: a.currentTime });
+      }
+    } catch (e) {
+      debugLog('[App] testPlay: play failed', e);
+    }
+  };
+
+  const debugToolButtonStyle: React.CSSProperties = {
+    padding: '6px 10px',
+    fontSize: 12,
+    borderRadius: 6,
+    color: colors.mutedText,
+    background: 'transparent',
+    border: '1px solid ' + colors.border,
+  };
+
   return (
-    <div style={{ maxWidth: 900, margin: '0 auto', fontFamily: 'sans-serif' }}>
-      <h1>{strings.appTitle}</h1>
-      <WaveformPanel 
-        waveform={waveform}
-  displayMode={displayMode}
-  setDisplayMode={setDisplayMode}
-        playbackFrame={playbackFrame}
-        onReady={(ws) => { wsRef.current = ws; debugLog('[App] WaveSurfer ready stored'); }}
-        onNeedleFrac={(frac) => { rawNeedleRef.current = frac; }}   // raw emitter
-        emitIntervalMs={WAVEFORM_EMIT_INTERVAL_MS}
-        showNeedle={true} />
-      <PitchPanel 
-        pitches={pitches} 
-        playbackFrame={playbackFrame} 
-        needleFrac={needleFrac}    // <-- new
-        pitchMode={pitchMode}
-        setPitchMode={setPitchMode}
-        showNeedle={true} />
-      <RecordButton 
-        setWaveform={handleSetWaveform} 
+    <div style={{ maxWidth: 900, margin: '0 auto', padding: '24px 20px 48px', fontFamily: 'sans-serif', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <header>
+        <h1 style={{ fontSize: 24, fontWeight: 600, margin: 0 }}>{strings.appTitle}</h1>
+        <p style={{ fontSize: 14, color: colors.mutedText, margin: '6px 0 0' }}>{strings.appSubtitle}</p>
+      </header>
+      <RecordButton
+        setWaveform={handleSetWaveform}
         registerRequest={registerRequest}
         resolveRequest={resolveRequest}
-        onPlaybackFrame={setPlaybackFrame} // updates 
+        playbackUrl={playbackUrl}
+        setPlaybackUrl={setPlaybackUrl}
+        onPlaybackFrame={setPlaybackFrame} // updates
         onForceNeedleReset={forceNeedleReset}
         onPlay={reset} // clear the pitch panel each time playback (re)starts
         // sync at "timeupdate" WaveSurfer's own cursor
@@ -123,7 +146,7 @@ const App: React.FC = () => {
               const dur = ws.getDuration();
               if (dur && dur > 0) {
                 const frac = Math.max(0, Math.min(1, t / dur));
-                try { 
+                try {
                   ws.seekTo(frac);
 
                  } catch (e) { debugLog('[App] ws.seekTo failed', e); }
@@ -133,8 +156,42 @@ const App: React.FC = () => {
             debugLog('[App] onSyncTime handler error', e);
           }
         }} />
+      <WaveformPanel
+        waveform={waveform}
+  displayMode={displayMode}
+  setDisplayMode={setDisplayMode}
+        playbackFrame={playbackFrame}
+        onReady={(ws) => { wsRef.current = ws; debugLog('[App] WaveSurfer ready stored'); }}
+        onNeedleFrac={(frac) => { rawNeedleRef.current = frac; }}   // raw emitter
+        emitIntervalMs={WAVEFORM_EMIT_INTERVAL_MS}
+        showNeedle={true} />
+      <PitchPanel
+        pitches={pitches}
+        playbackFrame={playbackFrame}
+        needleFrac={needleFrac}    // <-- new
+        pitchMode={pitchMode}
+        setPitchMode={setPitchMode}
+        showNeedle={true} />
       <ConfigPanel />
-      <DebugLog />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <DebugLog />
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            style={{ ...debugToolButtonStyle, opacity: playbackUrl ? 1 : 0.5, cursor: playbackUrl ? 'pointer' : 'not-allowed' }}
+            onClick={() => { if (playbackUrl) window.open(playbackUrl, '_blank'); }}
+            disabled={!playbackUrl}
+          >
+            {strings.recordButton.openInNewTab}
+          </button>
+          <button
+            style={{ ...debugToolButtonStyle, opacity: playbackUrl ? 1 : 0.5, cursor: playbackUrl ? 'pointer' : 'not-allowed' }}
+            onClick={handleTestPlay}
+            disabled={!playbackUrl}
+          >
+            {strings.recordButton.testPlay}
+          </button>
+        </div>
+      </div>
     </div>
   );
 };

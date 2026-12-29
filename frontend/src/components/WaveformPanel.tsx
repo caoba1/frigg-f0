@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js/dist/wavesurfer.esm.js';
 import SpectrogramPlugin from 'wavesurfer.js/dist/plugins/spectrogram.esm.js';
 import { debugLog } from '../utils/debug';
-import { colors, WAVEFORM_HEIGHT_PX, SPECTROGRAM_HEIGHT_PX, SPECTROGRAM_CONTAINER_HEIGHT_PX, WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS } from '../config/uiConfig';
+import { colors, WAVEFORM_HEIGHT_PX, SPECTROGRAM_HEIGHT_PX, SPECTROGRAM_CONTAINER_HEIGHT_PX, WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS, PLOT_LEFT_PX, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
 import { SAMPLE_RATE, FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { strings } from '../config/strings';
 
@@ -62,6 +62,9 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
   const frameDuration = FRAME_HOP_SEC; // one "frame" = one analysis hop (see config/processingConfig.ts)
   const lastEmitRef = useRef<number>(0);
   const DISPLAY_SECONDS = SESSION_DURATION_SEC;
+  // With no audio there is nothing to draw: the panel shows a calm empty-state
+  // sentence instead of an empty WaveSurfer canvas with a cursor at t=0.
+  const hasAudio = Boolean(audioUrl || (waveform && waveform.length > 0));
 
   function trimOrPadFloat32(input: Float32Array, sampleRate: number, targetSeconds: number) {
     const targetLen = Math.round(sampleRate * targetSeconds);
@@ -86,7 +89,7 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
     if (displayMode === 'spec') {
       plugins.push(SpectrogramPlugin.create({
         container: spectRef.current || document.createElement('div'),
-        labels: true,
+        labels: false,
         height: SPECTROGRAM_HEIGHT_PX,
       }));
     }
@@ -120,7 +123,8 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
       wsRef.current = null;
     };
   // re-create WaveSurfer when the displayMode changes so plugins list updates
-  }, [displayMode]);
+  // (and when audio first appears, so the container exists to attach to)
+  }, [displayMode, hasAudio]);
 
   // overlay needle drawing: driven by `playbackFrame` (RecordButton/audio element is single source)
     useEffect(() => {
@@ -284,27 +288,61 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
   }, [audioUrl, waveform]);
 
   return (
-    <div style={{ border: '2px solid ' + colors.panelBorder, borderRadius: 10, margin: '16px 0', padding: 16, background: colors.panelBackground, position: 'relative' }}>
-      <div style={{ fontWeight: 'bold', fontSize: 22, marginBottom: 8 }}>{strings.waveformPanel.heading}</div>
-
-      <div style={{ position: 'relative', borderRadius: 6, overflow: 'hidden', display: displayMode === 'wave' ? 'block' : 'none' }}>
-        <div ref={containerRef} />
-        {/* overlay canvas positioned on top of WaveSurfer container */}
-        <canvas ref={overlayRef} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+    <div style={{ border: '1px solid ' + colors.panelBorder, borderRadius: 10, padding: 16, background: colors.panelBackground, position: 'relative' }}>
+      <div style={panelHeaderRowStyle}>
+        <div style={panelTitleStyle}>{strings.waveformPanel.heading}</div>
+        <div role="group" aria-label={strings.waveformPanel.groupLabel} style={radioGroupStyle}>
+          <span style={radioGroupLabelStyle}>{strings.waveformPanel.groupLabel}</span>
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="display-mode" checked={displayMode === 'wave'} onChange={() => setDisplayMode && setDisplayMode('wave')} /> {strings.waveformPanel.modeWaveform}
+          </label>
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="display-mode" checked={displayMode === 'spec'} onChange={() => setDisplayMode && setDisplayMode('spec')} /> {strings.waveformPanel.modeSpectrogram}
+          </label>
+        </div>
       </div>
 
-      <div 
-        ref={spectRef}
-        style={{ marginTop: 8, background: colors.spectrogramBackground, height: SPECTROGRAM_CONTAINER_HEIGHT_PX, display: displayMode === 'spec' ? 'block' : 'none' }}
-      />
-      
-      <div style={{ position: 'absolute', top: 16, right: 16 }}>
-        <label style={{ marginRight: 8 }}>
-          <input type="radio" name="display-mode" checked={displayMode === 'wave'} onChange={() => setDisplayMode && setDisplayMode('wave')} /> {strings.waveformPanel.modeWaveform}
-        </label>
-        <label style={{ marginRight: 8 }}>
-          <input type="radio" name="display-mode" checked={displayMode === 'spec'} onChange={() => setDisplayMode && setDisplayMode('spec')} /> {strings.waveformPanel.modeSpectrogram}
-        </label>
+      {!hasAudio ? (
+        <div style={{ height: WAVEFORM_HEIGHT_PX, position: 'relative' }}>
+          {/* central baseline in the shared plot area, so the empty panel already
+              shows where the sound will live */}
+          <div style={{ position: 'absolute', left: PLOT_LEFT_PX, right: 0, top: '50%', height: 1, background: colors.gridLine }} />
+          <div style={{ marginLeft: PLOT_LEFT_PX, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.mutedText, fontSize: 14, textAlign: 'center', padding: '0 16px' }}>
+            {strings.waveformPanel.emptyNotice}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div style={{ position: 'relative', borderRadius: 6, overflow: 'hidden', marginLeft: PLOT_LEFT_PX, display: displayMode === 'wave' ? 'block' : 'none' }}>
+            <div ref={containerRef} />
+            {/* overlay canvas positioned on top of WaveSurfer container */}
+            <canvas ref={overlayRef} aria-hidden="true" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />
+          </div>
+
+          <div
+            ref={spectRef}
+            style={{ marginTop: 8, marginLeft: PLOT_LEFT_PX, background: colors.spectrogramBackground, height: SPECTROGRAM_CONTAINER_HEIGHT_PX, display: displayMode === 'spec' ? 'block' : 'none' }}
+          />
+        </>
+      )}
+
+      {/* shared time scale under the plot area, aligned with the pitch panel's own
+          time row: same left margin, same 0/2/4/6 s marks, in every state */}
+      <div style={{ position: 'relative', height: 16, marginTop: 4, marginLeft: PLOT_LEFT_PX }}>
+        {[0, 2, 4, 6].filter(t => t <= DISPLAY_SECONDS).map(t => (
+          <span
+            key={t}
+            style={{
+              position: 'absolute',
+              left: `${(t / DISPLAY_SECONDS) * 100}%`,
+              transform: t === 0 ? 'translateX(2px)' : t >= DISPLAY_SECONDS ? 'translateX(-100%)' : 'translateX(-50%)',
+              fontSize: 11,
+              color: colors.tickText,
+            }}
+          >
+            {t}s
+          </span>
+        ))}
       </div>
     </div>
   );

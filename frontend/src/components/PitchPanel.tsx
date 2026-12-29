@@ -4,7 +4,7 @@
 
 import React, { useRef, useEffect, useState } from 'react';
 import { debugLog } from '../utils/debug';
-import { colors, PITCH_AXIS_MIN_HZ, PITCH_AXIS_MAX_HZ, PITCH_CANVAS_HEIGHT_PX, DEFAULT_PITCH_MODE } from '../config/uiConfig';
+import { colors, PITCH_AXIS_MIN_HZ, PITCH_AXIS_MAX_HZ, PITCH_CANVAS_HEIGHT_PX, DEFAULT_PITCH_MODE, PLOT_LEFT_PX, panelHeaderRowStyle, panelTitleStyle, radioGroupStyle, radioGroupLabelStyle, radioOptionStyle } from '../config/uiConfig';
 import { FRAME_HOP_SEC, SESSION_DURATION_SEC } from '../config/processingConfig';
 import { strings } from '../config/strings';
 
@@ -51,6 +51,12 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
   // Full redraw every time: the window scrolls with playback, so a point drawn once and
   // never revisited (the old incremental/accumulation approach) would be skipped forever
   // if it fell outside the window on the frame it first arrived.
+  // Layout: a fixed left margin (PLOT_LEFT_PX, shared with WaveformPanel so both
+  // panels share one time origin) is reserved for the Hz labels, drawn right-aligned
+  // inside it, never over the grid. Hz ticks are round values (0, 200, ..., 1000)
+  // and time ticks are 0/2/4/6 s, so no two labels ever compete for the same space.
+  // The bottom 18px are reserved for the time labels: frequencies map over h - 18,
+  // so the 0 Hz line never touches them.
   useEffect(() => {
     const cnv = canvasRef.current;
     if (!cnv) return;
@@ -72,45 +78,53 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     const playbackSec = (typeof playbackFrame === 'number' && playbackFrame >= 0) ? playbackFrame * frameDuration : -1;
     const startSec = 0;
     const endSec = WINDOW_SECONDS;
+    const plotW = Math.max(0, w - PLOT_LEFT_PX);
+    const plotH = Math.max(0, h - 18); // bottom strip reserved for the time labels
+    const timeToX = (t: number) => PLOT_LEFT_PX + ((t - startSec) / WINDOW_SECONDS) * plotW;
 
     // background + grid
     vctx.clearRect(0, 0, w, h);
     vctx.fillStyle = colors.canvasBackground;
     vctx.fillRect(0, 0, w, h);
+    vctx.font = '11px sans-serif';
+
+    // time ticks along the bottom of the plot area (0, 2, 4, 6 s)
     vctx.strokeStyle = colors.gridLine;
     vctx.lineWidth = 1;
-    const tickStep = Math.max(0.5, WINDOW_SECONDS / 12);
-    vctx.font = '11px sans-serif';
     vctx.fillStyle = colors.tickText;
-    for (let t = 0; t <= WINDOW_SECONDS; t += tickStep) {
-      const xTick = (t / WINDOW_SECONDS) * w;
+    for (const t of [0, 2, 4, 6]) {
+      if (t > WINDOW_SECONDS) continue;
+      const xTick = timeToX(t);
       vctx.beginPath();
       vctx.moveTo(xTick, h - 1);
       vctx.lineTo(xTick, h - 8);
       vctx.stroke();
-      if (Math.abs(t - Math.round(t)) < 1e-6) vctx.fillText(`${Math.round(t)}s`, xTick + 4, h - 18);
+      vctx.textAlign = t === 0 ? 'left' : 'center';
+      vctx.fillText(`${t}s`, t === 0 ? xTick + 2 : xTick, h - 5);
     }
+    vctx.textAlign = 'left';
 
-    // Hz ticks on the y-axis, evenly spaced from minFreq to maxFreq
-    const yTickCount = 6;
-    for (let i = 0; i <= yTickCount; i++) {
-      const freq = minFreq + ((maxFreq - minFreq) * i) / yTickCount;
-      const yTick = freqToY(freq, h);
+    // Hz ticks on the y-axis at round values, labels right-aligned in the margin
+    for (const freq of [0, 200, 400, 600, 800, 1000]) {
+      if (freq > maxFreq) continue;
+      const yTick = freqToY(freq, plotH);
       vctx.strokeStyle = colors.gridLine;
       vctx.beginPath();
-      vctx.moveTo(0, yTick + 0.5);
+      vctx.moveTo(PLOT_LEFT_PX, yTick + 0.5);
       vctx.lineTo(w, yTick + 0.5);
       vctx.stroke();
       vctx.fillStyle = colors.tickText;
-      vctx.fillText(`${Math.round(freq)} Hz`, 4, Math.max(10, yTick - 2));
+      vctx.textAlign = 'right';
+      vctx.fillText(`${freq} Hz`, PLOT_LEFT_PX - 6, Math.max(10, yTick - 2));
     }
+    vctx.textAlign = 'left';
 
     // draw every point currently inside the window, not just newly-arrived ones
     let prev: { x: number; y: number } | null = null;
     for (const p of pitches) {
       if (!p || p.time < startSec || p.time > endSec) { prev = null; continue; }
-      const x = ((p.time - startSec) / WINDOW_SECONDS) * w;
-      const y = freqToY(p.pitchHz, h);
+      const x = timeToX(p.time);
+      const y = freqToY(p.pitchHz, plotH);
       if (prev) {
         vctx.strokeStyle = colors.pitchLine;
         vctx.lineWidth = 1.5;
@@ -130,9 +144,9 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     // draw playback needle: prefer needleFrac if provided (global alignment)
     let pxMarker: number | null = null;
     if (typeof needleFrac === 'number' && isFinite(needleFrac)) {
-      pxMarker = Math.round(needleFrac * w);
+      pxMarker = Math.round(PLOT_LEFT_PX + needleFrac * plotW);
     } else if (playbackSec >= 0) {
-      pxMarker = Math.round(((playbackSec - startSec) / WINDOW_SECONDS) * w);
+      pxMarker = Math.round(timeToX(playbackSec));
     }
     if (pxMarker !== null && showNeedle) {
       vctx.strokeStyle = colors.playbackNeedle;
@@ -145,23 +159,37 @@ const PitchPanel: React.FC<PitchPanelProps> = ({
     debugLog('[PitchPanel] draw', { pitchesLen: pitches.length, startSec, endSec, pxMarker });
   }, [pitches, playbackFrame, needleFrac, minFreq, maxFreq, showNeedle]);
 
+  const hasPitches = pitches.length > 0;
+
   return (
-    <div style={{ border: `2px solid ${colors.panelBorder}`, borderRadius: 10, margin: '16px 0', padding: 16, background: colors.panelBackground, position: 'relative' }}>
-      <div style={{ fontWeight: 'bold', fontSize: 22, marginBottom: 8 }}>{strings.pitchPanel.heading}</div>
-      <canvas
-        ref={canvasRef}
-        style={{ display: 'block', borderRadius: 6, marginBottom: 8, width: '100%', height: PITCH_CANVAS_HEIGHT_PX }}
-      />
-      <div style={{ position: 'absolute', top: 16, right: 16 }}>
-        <label style={{ marginRight: 8 }}>
-          <input type="radio" name="pitch-mode" checked={pitchMode === 'peak'} onChange={() => setPitchMode && setPitchMode('peak')} /> {strings.pitchPanel.modePeak}
-        </label>
-        <label style={{ marginRight: 8 }}>
-          <input type="radio" name="pitch-mode" checked={pitchMode === 'yin'} onChange={() => setPitchMode && setPitchMode('yin')} /> {strings.pitchPanel.modeYin}
-        </label>
-        <label>
-          <input type="radio" name="pitch-mode" checked={pitchMode === 'rnd'} onChange={() => setPitchMode && setPitchMode('rnd')} /> {strings.pitchPanel.modeOwn}
-        </label>
+    <div style={{ border: `1px solid ${colors.panelBorder}`, borderRadius: 10, padding: 16, background: colors.panelBackground, position: 'relative' }}>
+      <div style={panelHeaderRowStyle}>
+        <div style={panelTitleStyle}>{strings.pitchPanel.heading}</div>
+        <div role="group" aria-label={strings.pitchPanel.groupLabel} style={radioGroupStyle}>
+          <span style={radioGroupLabelStyle}>{strings.pitchPanel.groupLabel}</span>
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="pitch-mode" checked={pitchMode === 'peak'} onChange={() => setPitchMode && setPitchMode('peak')} /> {strings.pitchPanel.modePeak}
+          </label>
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="pitch-mode" checked={pitchMode === 'yin'} onChange={() => setPitchMode && setPitchMode('yin')} /> {strings.pitchPanel.modeYin}
+          </label>
+          <label style={radioOptionStyle}>
+            <input type="radio" style={{ accentColor: colors.blue[500] }} name="pitch-mode" checked={pitchMode === 'rnd'} onChange={() => setPitchMode && setPitchMode('rnd')} /> {strings.pitchPanel.modeOwn}
+          </label>
+        </div>
+      </div>
+      <div style={{ position: 'relative', marginBottom: 8 }}>
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={strings.pitchPanel.canvasLabel}
+          style={{ display: 'block', borderRadius: 6, width: '100%', height: PITCH_CANVAS_HEIGHT_PX }}
+        />
+        {!hasPitches && (
+          <div style={{ position: 'absolute', top: 0, bottom: 0, left: PLOT_LEFT_PX, right: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: colors.mutedText, fontSize: 14, textAlign: 'center', padding: '0 16px', pointerEvents: 'none' }}>
+            {strings.pitchPanel.emptyNotice}
+          </div>
+        )}
       </div>
     </div>
   );

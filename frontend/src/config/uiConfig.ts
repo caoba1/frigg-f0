@@ -39,7 +39,7 @@ export const colors = {
   blue,
 
   // panel chrome
-  panelBorder: gray[800],
+  panelBorder: gray[300],
   panelBackground: gray[50],
   border: gray[300],
 
@@ -75,8 +75,9 @@ export const colors = {
 // ---- Panel layout sizes (px) -------------------------------------------------
 export const WAVEFORM_HEIGHT_PX = 120; // WaveSurfer's own waveform canvas
 export const SPECTROGRAM_HEIGHT_PX = 80; // WaveSurfer spectrogram plugin canvas
-export const SPECTROGRAM_CONTAINER_HEIGHT_PX = 100; // wrapper div around the spectrogram canvas
-export const PITCH_CANVAS_HEIGHT_PX = 140; // PitchPanel's own canvas
+export const SPECTROGRAM_CONTAINER_HEIGHT_PX = 120; // wrapper div around the spectrogram canvas (matches WAVEFORM_HEIGHT_PX so switching views doesn't shift the layout)
+export const PITCH_CANVAS_HEIGHT_PX = 120; // PitchPanel's own canvas
+export const PLOT_LEFT_PX = 44; // left margin reserved for the pitch Hz labels; the waveform plot starts at the same x so both panels share one time origin
 
 // ---- Pitch display axis (Y axis bounds shown in PitchPanel) -----------------
 // Purely cosmetic chart bounds — not the same as the backend's actual pitch
@@ -91,3 +92,37 @@ export const WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS = 50; // WaveformPanel's ow
 
 // ---- Default UI selections ---------------------------------------------------
 export const DEFAULT_PITCH_MODE: 'peak' | 'yin' | 'rnd' = 'yin';
+
+// ---- Shared panel-header / radio-group styles -------------------------------
+// One style for both panels' headers and mode/view radio groups, so every
+// panel reads as the same hand. Used by WaveformPanel and PitchPanel.
+import type { CSSProperties } from 'react';
+
+export const panelHeaderRowStyle: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 8,
+  marginBottom: 8,
+};
+
+export const panelTitleStyle: CSSProperties = { fontWeight: 600, fontSize: 16 };
+
+export const radioGroupStyle: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 16,
+  flexWrap: 'wrap',
+};
+
+export const radioGroupLabelStyle: CSSProperties = { fontSize: 13, color: colors.mutedText };
+
+export const radioOptionStyle: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: 32,
+  fontSize: 13,
+  color: colors.bodyText,
+  cursor: 'pointer',
+};
