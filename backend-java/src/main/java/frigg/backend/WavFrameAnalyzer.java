@@ -16,6 +16,16 @@ import java.util.logging.Logger;
  * here; when aubio is absent the Python code falls back to exactly this
  * autocorrelation path, so behavior matches that configuration.
  *
+ * Since 2026-12-29 the result also carries the three pitch point sets of
+ * Carlos's frontend requirements (PitchSeries): the "own" set is the chain
+ * above (and still feeds the top-level pitchHz), the "yin" set is a real
+ * YIN implementation in pure Java (difference function + cumulative mean
+ * normalized difference, no aubio), and the "spectralPeaks" set is the
+ * strongest peak of the window's magnitude spectrum. The Python reference
+ * collapses its methods into one pitchHz by priority and has no spectral
+ * peaks method at all; the three sets exist so the frontend history can
+ * show them side by side.
+ *
  * Like the reference, this analyzer never throws: failures are reported in
  * the result's "error" field, with the same messages.
  */
@@ -43,12 +53,19 @@ public final class WavFrameAnalyzer implements FrameAnalyzer {
             }
             double energy = calculateEnergy(samples);
             Double pitch = null;
+            PitchSeries series = PitchSeries.NONE;
             if (energy >= config.energyThreshold) {
                 pitch = detectPitchAutocorrelation(samples, wav.sampleRate,
                         config.minPitchHz, config.maxPitchHz);
                 if (pitch == null) {
                     pitch = detectPitchZeroCrossing(samples, wav.sampleRate);
                 }
+                series = new PitchSeries(
+                        new PitchEstimate(pitch),
+                        new PitchEstimate(detectPitchYin(samples, wav.sampleRate,
+                                config.minPitchHz, config.maxPitchHz)),
+                        new PitchEstimate(detectPitchSpectralPeaks(samples, wav.sampleRate,
+                                config.minPitchHz, config.maxPitchHz)));
             }
             boolean detected = pitch != null;
             // harmonicEnergy mirrors the Python reference's documented DUMMY
@@ -56,7 +73,7 @@ public final class WavFrameAnalyzer implements FrameAnalyzer {
             // detected, 0.0 otherwise, until a real measurement replaces it.
             double harmonicEnergy = detected ? 0.5 : 0.0;
             return new AnalysisResult(pitch, round(energy, 6), harmonicEnergy,
-                    detected, null, false);
+                    detected, null, false, series);
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Frame analysis failed: " + e.getMessage(), e);
             return AnalysisResult.error("Processing failed: " + e.getMessage());
@@ -126,6 +143,165 @@ public final class WavFrameAnalyzer implements FrameAnalyzer {
             return null;
         }
         double frequency = (double) sampleRate / period;
+        if (minFreq <= frequency && frequency <= maxFreq) {
+            return round(frequency, 2);
+        }
+        return null;
+    }
+
+    /** CMND value below which a YIN lag counts as a reliable period. */
+    private static final double YIN_THRESHOLD = 0.1;
+
+    /**
+     * YIN pitch detection (de Cheveigné & Kawahara), pure Java: squared
+     * difference function over the analysis window, cumulative mean
+     * normalized difference (CMND), first lag under the absolute threshold
+     * walked down to its local minimum, parabolic interpolation of the
+     * CMND for the refined lag. Returns null when no lag in the pitch
+     * range gets under the threshold (no reliable period), mirroring how
+     * the aubio path in the Python reference returns None when it has no
+     * confident estimate.
+     */
+    static Double detectPitchYin(float[] samples, int sampleRate, int minFreq, int maxFreq) {
+        if (samples.length < 1024) {
+            return null;
+        }
+        int windowSize = Math.min(samples.length, sampleRate);
+        int offset = samples.length - windowSize;
+        int minLag = Math.max(2, sampleRate / maxFreq);
+        int maxLag = sampleRate / minFreq;
+        int integration = windowSize - maxLag;
+        if (maxLag <= minLag || integration < 256) {
+            return null;
+        }
+        double mean = 0.0;
+        for (int i = offset; i < samples.length; i++) {
+            mean += samples[i];
+        }
+        mean /= windowSize;
+        double[] window = new double[windowSize];
+        for (int i = 0; i < windowSize; i++) {
+            window[i] = samples[offset + i] - mean;
+        }
+
+        // Cumulative mean normalized difference function, lags 0..maxLag.
+        double[] cmnd = new double[maxLag + 1];
+        cmnd[0] = 1.0;
+        double runningSum = 0.0;
+        for (int tau = 1; tau <= maxLag; tau++) {
+            double diff = 0.0;
+            for (int j = 0; j < integration; j++) {
+                double delta = window[j] - window[j + tau];
+                diff += delta * delta;
+            }
+            runningSum += diff;
+            cmnd[tau] = (runningSum == 0.0) ? 1.0 : diff * tau / runningSum;
+        }
+
+        int tau = -1;
+        for (int t = minLag; t <= maxLag; t++) {
+            if (cmnd[t] < YIN_THRESHOLD) {
+                int m = t;
+                while (m + 1 <= maxLag && cmnd[m + 1] < cmnd[m]) {
+                    m++;
+                }
+                tau = m;
+                break;
+            }
+        }
+        if (tau < 0) {
+            return null;
+        }
+        double refinedLag = tau;
+        if (tau > 0 && tau < maxLag) {
+            double a = cmnd[tau - 1];
+            double b = cmnd[tau];
+            double c = cmnd[tau + 1];
+            double denom = a - 2.0 * b + c;
+            if (denom != 0.0) {
+                refinedLag = tau + 0.5 * (a - c) / denom;
+            }
+        }
+        if (refinedLag <= 0) {
+            return null;
+        }
+        double frequency = sampleRate / refinedLag;
+        if (minFreq <= frequency && frequency <= maxFreq) {
+            return round(frequency, 2);
+        }
+        return null;
+    }
+
+    /**
+     * How far the strongest in-range spectral peak must stand above the
+     * median in-range magnitude to count as a detection. A real tone's
+     * peak towers over the floor; broadband noise's maximum does not.
+     */
+    private static final double SPECTRAL_PEAK_PROMINENCE = 6.0;
+
+    /**
+     * Spectral-peaks pitch detection: Hann-window the analysis window,
+     * take the magnitude spectrum (own radix-2 FFT), and report the
+     * strongest peak inside the pitch range, refined by parabolic
+     * interpolation. Returns null when no peak stands out from the
+     * spectral floor by the prominence factor (e.g. broadband noise),
+     * so the set stays honest instead of always naming some bin.
+     */
+    static Double detectPitchSpectralPeaks(float[] samples, int sampleRate,
+                                           int minFreq, int maxFreq) {
+        if (samples.length < 1024) {
+            return null;
+        }
+        int windowSize = Math.min(samples.length, sampleRate);
+        int offset = samples.length - windowSize;
+        double mean = 0.0;
+        for (int i = offset; i < samples.length; i++) {
+            mean += samples[i];
+        }
+        mean /= windowSize;
+
+        int n = Fft.nextPowerOfTwo(windowSize);
+        double[] re = new double[n];
+        double[] im = new double[n];
+        for (int i = 0; i < windowSize; i++) {
+            double hann = 0.5 - 0.5 * Math.cos(2.0 * Math.PI * i / (windowSize - 1));
+            re[i] = (samples[offset + i] - mean) * hann;
+        }
+        Fft.fft(re, im);
+
+        int kMin = Math.max(1, (int) Math.ceil((double) minFreq * n / sampleRate));
+        int kMax = Math.min(n / 2 - 1, (int) Math.floor((double) maxFreq * n / sampleRate));
+        if (kMax - kMin < 2) {
+            return null;
+        }
+        double[] magnitudes = new double[kMax - kMin + 1];
+        int peakBin = -1;
+        double peakMagnitude = -1.0;
+        for (int k = kMin; k <= kMax; k++) {
+            double magnitude = Math.hypot(re[k], im[k]);
+            magnitudes[k - kMin] = magnitude;
+            if (magnitude > peakMagnitude) {
+                peakMagnitude = magnitude;
+                peakBin = k;
+            }
+        }
+        double[] sorted = magnitudes.clone();
+        java.util.Arrays.sort(sorted);
+        double median = sorted[sorted.length / 2];
+        if (peakMagnitude <= 0.0 || peakMagnitude < SPECTRAL_PEAK_PROMINENCE * median) {
+            return null;
+        }
+        double refinedBin = peakBin;
+        if (peakBin > kMin && peakBin < kMax) {
+            double a = magnitudes[peakBin - 1 - kMin];
+            double b = magnitudes[peakBin - kMin];
+            double c = magnitudes[peakBin + 1 - kMin];
+            double denom = a - 2.0 * b + c;
+            if (denom != 0.0) {
+                refinedBin = peakBin + 0.5 * (a - c) / denom;
+            }
+        }
+        double frequency = refinedBin * sampleRate / n;
         if (minFreq <= frequency && frequency <= maxFreq) {
             return round(frequency, 2);
         }

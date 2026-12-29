@@ -9,7 +9,10 @@ package frigg.backend;
  * Python reference backend's FrameAnalysisResult (backend/schemas.py),
  * which the frontend depends on:
  * {"pitchHz": number|null, "energy": number, "harmonicEnergy": number,
- *  "detected": boolean, "error"?: string, "dummy"?: true}.
+ *  "detected": boolean, "series": PitchSeries, "error"?: string,
+ *  "dummy"?: true}. The top-level pitchHz/detected are the "own" series
+ * (autocorrelation chain); "series" is additive (2026-12-29) and carries
+ * all three point sets the frontend history shows.
  */
 public final class AnalysisResult {
 
@@ -20,15 +23,23 @@ public final class AnalysisResult {
     public final String error;
     /** True only on the OQ's dummy payload; real results never set it. */
     public final boolean dummy;
+    /** The three pitch point sets; never null (NONE when unmeasured). */
+    public final PitchSeries series;
 
     public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
                           boolean detected, String error, boolean dummy) {
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy, PitchSeries.NONE);
+    }
+
+    public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
+                          boolean detected, String error, boolean dummy, PitchSeries series) {
         this.pitchHz = pitchHz;
         this.energy = energy;
         this.harmonicEnergy = harmonicEnergy;
         this.detected = detected;
         this.error = error;
         this.dummy = dummy;
+        this.series = series;
     }
 
     public static AnalysisResult error(String message) {
@@ -53,7 +64,8 @@ public final class AnalysisResult {
             return "error=" + error;
         }
         return "pitchHz=" + pitchHz + ", energy=" + energy
-                + ", harmonicEnergy=" + harmonicEnergy + ", detected=" + detected;
+                + ", harmonicEnergy=" + harmonicEnergy + ", detected=" + detected
+                + ", series{" + series.describe() + "}";
     }
 
     public String toJson() {
@@ -63,6 +75,7 @@ public final class AnalysisResult {
         sb.append(",\"energy\":").append(Double.toString(energy));
         sb.append(",\"harmonicEnergy\":").append(Double.toString(harmonicEnergy));
         sb.append(",\"detected\":").append(detected);
+        sb.append(",\"series\":").append(series.toJson());
         if (error != null) {
             sb.append(",\"error\":").append(MiniJson.quote(error));
         }
