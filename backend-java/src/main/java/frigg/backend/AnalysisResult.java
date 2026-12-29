@@ -9,8 +9,15 @@ package frigg.backend;
  * Python reference backend's FrameAnalysisResult (backend/schemas.py),
  * which the frontend depends on:
  * {"pitchHz": number|null, "energy": number, "harmonicEnergy": number,
- *  "detected": boolean, "error"?: string, "dummy"?: true,
- *  "apDead"?: true}.
+ *  "detected": boolean, "series": PitchSeries, "error"?: string,
+ *  "dummy"?: true, "apDead"?: true}. The top-level pitchHz/detected are
+ * the ACF-AMDF-HE series ("aa": AA for short, Carlos's house estimator —
+ * his definitive name for the chain, 2026-12-29); "series" is additive
+ * (2026-12-29) and carries all three point sets the frontend history
+ * shows. The flat fields "pitchAaHz" / "pitchYinHz" / "pitchPeakHz"
+ * (number|null, round 2) mirror the three sets at the top level of the
+ * result: the frontend (PR #7) reads exactly those names, so both shapes
+ * are served and the frontend does not have to change.
  */
 public final class AnalysisResult {
 
@@ -29,15 +36,31 @@ public final class AnalysisResult {
      *  WARTER delay rule instead. The mark travels in this result itself,
      *  in the same response as the dummy: there is no new channel. */
     public final boolean apDead;
+    /** The three pitch point sets; never null (NONE when unmeasured). */
+    public final PitchSeries series;
 
     public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
                           boolean detected, String error, boolean dummy) {
-        this(pitchHz, energy, harmonicEnergy, detected, error, dummy, false);
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy,
+                PitchSeries.NONE, false);
     }
 
     public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
                           boolean detected, String error, boolean dummy,
                           boolean apDead) {
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy,
+                PitchSeries.NONE, apDead);
+    }
+
+    public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
+                          boolean detected, String error, boolean dummy, PitchSeries series) {
+        this(pitchHz, energy, harmonicEnergy, detected, error, dummy,
+                series, false);
+    }
+
+    public AnalysisResult(Double pitchHz, double energy, double harmonicEnergy,
+                          boolean detected, String error, boolean dummy,
+                          PitchSeries series, boolean apDead) {
         this.pitchHz = pitchHz;
         this.energy = energy;
         this.harmonicEnergy = harmonicEnergy;
@@ -45,6 +68,7 @@ public final class AnalysisResult {
         this.error = error;
         this.dummy = dummy;
         this.apDead = apDead;
+        this.series = series;
     }
 
     public static AnalysisResult error(String message) {
@@ -75,7 +99,8 @@ public final class AnalysisResult {
             return "error=" + error;
         }
         return "pitchHz=" + pitchHz + ", energy=" + energy
-                + ", harmonicEnergy=" + harmonicEnergy + ", detected=" + detected;
+                + ", harmonicEnergy=" + harmonicEnergy + ", detected=" + detected
+                + ", series{" + series.describe() + "}";
     }
 
     public String toJson() {
@@ -85,6 +110,10 @@ public final class AnalysisResult {
         sb.append(",\"energy\":").append(Double.toString(energy));
         sb.append(",\"harmonicEnergy\":").append(Double.toString(harmonicEnergy));
         sb.append(",\"detected\":").append(detected);
+        sb.append(",\"series\":").append(series.toJson());
+        sb.append(",\"pitchAaHz\":").append(nullable(series.aa.pitchHz));
+        sb.append(",\"pitchYinHz\":").append(nullable(series.yin.pitchHz));
+        sb.append(",\"pitchPeakHz\":").append(nullable(series.spectralPeaks.pitchHz));
         if (error != null) {
             sb.append(",\"error\":").append(MiniJson.quote(error));
         }
@@ -96,5 +125,9 @@ public final class AnalysisResult {
         }
         sb.append('}');
         return sb.toString();
+    }
+
+    private static String nullable(Double value) {
+        return value == null ? "null" : Double.toString(value);
     }
 }

@@ -22,6 +22,12 @@ interface WaveformProps {
   onNeedleFrac?: (frac: number, timeSec:number) => void;
   displayMode?: 'wave' | 'spec';
   setDisplayMode?: (m:  'wave' | 'spec') => void;
+  // Needle seek (fourth batch, req. 1–2): pressing or dragging on the
+  // waveform moves the needle, and the needle governs — the request goes up
+  // to App, which moves the master clock (the audio element); this panel's
+  // needle then follows from the same playback position as the pitch
+  // panel's.
+  onSeekRequest?: (timeSec: number) => void;
 }
 
 function floatToWavBlob(channelData: Float32Array, sampleRate = SAMPLE_RATE) {
@@ -52,10 +58,15 @@ function floatToWavBlob(channelData: Float32Array, sampleRate = SAMPLE_RATE) {
   return new Blob([view], { type: 'audio/wav' });
 }
 
-const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, showNeedle = true, showControls = false, playbackFrame = -1, onPlaybackFrame, emitIntervalMs = WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS, onReady, onNeedleFrac, displayMode = 'wave', setDisplayMode }) => {
+const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, showNeedle = true, showControls = false, playbackFrame = -1, onPlaybackFrame, emitIntervalMs = WAVEFORM_PANEL_DEFAULT_EMIT_INTERVAL_MS, onReady, onNeedleFrac, displayMode = 'wave', setDisplayMode, onSeekRequest }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const spectRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<any | null>(null);
+  // Latest seek callback in a ref: the WaveSurfer instance is created once
+  // per display mode, and its 'interaction' handler must reach the current
+  // prop without recreating the instance.
+  const onSeekRequestRef = useRef(onSeekRequest);
+  onSeekRequestRef.current = onSeekRequest;
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const [ready, setReady] = useState(false);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
@@ -106,6 +117,14 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
     });
 
     wsRef.current = ws;
+    // User press/drag on the waveform: WaveSurfer reports the time the user
+    // pointed at. That is a needle move, so it goes up as a seek request —
+    // WaveSurfer's own cursor is NOT the clock and will be re-seeked by App
+    // to the master position like every other display (req. 1).
+    ws.on('interaction', (newTime: number) => {
+      debugLog('[WaveformPanel] interaction seek', { newTime });
+      try { onSeekRequestRef.current?.(newTime); } catch (e) { debugLog('[WaveformPanel] onSeekRequest failed', e); }
+    });
     ws.on('ready', () => {
       debugLog('[WaveformPanel] wavesurfer ready, duration:', ws.getDuration());
       setReady(true);
@@ -327,21 +346,42 @@ const WaveformPanel: React.FC<WaveformProps> = ({ audioUrl, waveform = null, sho
       )}
 
       {/* shared time scale under the plot area, aligned with the pitch panel's own
-          time row: same left margin, same 0/2/4/6 s marks, in every state */}
-      <div style={{ position: 'relative', height: 16, marginTop: 4, marginLeft: PLOT_LEFT_PX }}>
+          time row: same left margin, same 0/2/4/6 s marks, in every state.
+          Each mark is a visible tick line plus its label (fourth batch,
+          req. 4: the x ticks show on the top panel too, not only on the
+          bottom one). The tick uses the label's own tickText token: drawn
+          in gridLine over this panel's gray[50] background it was present
+          but practically invisible (round-2 audit), and a tick that cannot
+          be seen does not meet the requirement. Existing token, no new
+          color. */}
+      <div style={{ position: 'relative', height: 20, marginTop: 4, marginLeft: PLOT_LEFT_PX }}>
         {[0, 2, 4, 6].filter(t => t <= DISPLAY_SECONDS).map(t => (
-          <span
-            key={t}
-            style={{
-              position: 'absolute',
-              left: `${(t / DISPLAY_SECONDS) * 100}%`,
-              transform: t === 0 ? 'translateX(2px)' : t >= DISPLAY_SECONDS ? 'translateX(-100%)' : 'translateX(-50%)',
-              fontSize: 11,
-              color: colors.tickText,
-            }}
-          >
-            {t}s
-          </span>
+          <React.Fragment key={t}>
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: `${(t / DISPLAY_SECONDS) * 100}%`,
+                width: 1,
+                height: 7,
+                background: colors.tickText,
+                transform: 'translateX(-0.5px)',
+              }}
+            />
+            <span
+              style={{
+                position: 'absolute',
+                top: 7,
+                left: `${(t / DISPLAY_SECONDS) * 100}%`,
+                transform: t === 0 ? 'translateX(2px)' : t >= DISPLAY_SECONDS ? 'translateX(-100%)' : 'translateX(-50%)',
+                fontSize: 11,
+                color: colors.tickText,
+              }}
+            >
+              {t}s
+            </span>
+          </React.Fragment>
         ))}
       </div>
     </div>

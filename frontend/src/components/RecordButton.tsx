@@ -46,14 +46,20 @@ interface RecordButtonProps {
   registerRequest?: (frameId: string, time: number) => void; // call right before sending a frame to the analyzer
   resolveRequest?: (frameId: string, outcome: FrameOutcome) => void; // call once the OQ output arrives (data or dummy), or the request fails
   syncLight?: SyncLight; // the single pipeline status light, derived by App from the frame registry
-  hasGaps?: boolean; // the registry holds at least one dummy slot (for the plain-language end-of-playback line)
+  hasGaps?: boolean; // the registry holds at least one dummy slot or a frame still pending unresolved (for the plain-language end-of-playback line)
+  apDead?: boolean; // the Vigilante's mark has latched: a dummy arrived carrying apDead, i.e. the backend declared the AP dead (Carlos, 2026-12-29)
   onPlaybackFrame?: (frame: number) => void;
   onSyncTime?: (timeSec: number) => void; // notify external visualizer to seek/play
   onForceNeedleReset?: (frac?: number) => void; // hard-reset needle (bypass smoothing)
   onPlay?: () => void; // notify parent that playback is (re)starting, e.g. to clear the pitch panel
+  // Needle seek (fourth batch, req. 1–2): the needle governs, so moving it —
+  // in either panel — moves the master clock, which is this component's
+  // <audio> element. App issues a request with a fresh nonce per seek; the
+  // effect below applies it. Play/pause state is left untouched.
+  seekRequest?: { timeSec: number; nonce: number } | null;
 }
 
-const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, syncLight = 'api', hasGaps = false, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay }) => {
+const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerRequest, resolveRequest, syncLight = 'api', hasGaps = false, apDead = false, playbackUrl, setPlaybackUrl, onPlaybackFrame, onSyncTime, onForceNeedleReset, onPlay, seekRequest = null }) => {
   const [recording, setRecording] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -217,6 +223,31 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
       audio.removeEventListener('error', onError as EventListener);
     };
   }, [playbackUrl]);
+
+  // Apply needle seeks to the master clock (fourth batch, req. 1–2). The
+  // nonce identifies each request, so dragging the needle fires one apply
+  // per step. Setting currentTime makes the element fire timeupdate, which
+  // re-runs the normal flow (frame sending catch-up, external sync); the
+  // explicit callbacks below cover the paused case, where a seek must move
+  // every needle even though no timeupdate-driven frame flow follows.
+  const lastSeekNonceRef = useRef<number>(-1);
+  useEffect(() => {
+    if (!seekRequest || seekRequest.nonce === lastSeekNonceRef.current) return;
+    lastSeekNonceRef.current = seekRequest.nonce;
+    const audio = audioRef.current;
+    if (!audio) return;
+    // Same clamp as App.handleSeek: just short of the session end, so the
+    // seek never trips the timeupdate limit reset below instead of seeking.
+    const t = Math.max(0, Math.min(SESSION_DURATION_SEC - 0.01, seekRequest.timeSec));
+    try { audio.currentTime = t; } catch (e) { debugLog('[RecordButton] seek: currentTime set skipped', e); }
+    if (onPlaybackFrame) {
+      try { onPlaybackFrame(t / FRAME_HOP_SEC); } catch (e) { debugLog('[RecordButton] seek: onPlaybackFrame error', e); }
+    }
+    try { if (onSyncTime) onSyncTime(t); } catch (e) { debugLog('[RecordButton] seek: onSyncTime error', e); }
+    try { if (onForceNeedleReset) onForceNeedleReset(t / SESSION_DURATION_SEC); } catch (e) { debugLog('[RecordButton] seek: onForceNeedleReset error', e); }
+    debugLog('[RecordButton] seek applied', { timeSec: t });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seekRequest]);
 
   // Track play/pause/ended on the audio element so the plain-language status
   // line under the controls can say what the app is doing right now.
@@ -384,7 +415,10 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
   // frame pending in the registry; the frontend never closes it itself
   // (RF-11) and never substitutes a value for it.
   if (json && (json.dummy === true || (json.result && json.result.dummy === true))) {
-    resolveRequest(frameId, { kind: 'dummy' });
+    // The Vigilante's mark rides on the dummy's own result (backend-java
+    // AnalysisResult.apDead): present only when the backend's Vigilante
+    // had already declared the AP dead when this dummy was emitted.
+    resolveRequest(frameId, { kind: 'dummy', apDead: !!(json.result && json.result.apDead === true) });
   } else if (!res.ok || !json || json.error || !json.result) {
     resolveRequest(frameId, { kind: 'error', httpStatus: res.status });
   } else {
@@ -395,7 +429,24 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     const harmonicEnergy = (typeof result.harmonicEnergy === 'number' && isFinite(result.harmonicEnergy))
       ? result.harmonicEnergy
       : undefined;
-    resolveRequest(frameId, { kind: 'data', pitchHz, harmonicEnergy });
+    // Per-method point sets (fourth batch, req. 3): each method's value is
+    // read ONLY from its own result field — one method's estimate is never
+    // derived from another's. Legacy bridge: when the result carries NO
+    // per-method field at all (both current backends: a single merged
+    // pitchHz), that pitchHz IS the house estimator ACF-AMDF-HE (AA), so
+    // it feeds the AA set — the number is the backend's real measurement
+    // for this frame, only named for what it is. The bridge applies per
+    // frame and disappears on its own once a result carries any per-method
+    // field. See the loop report for the backend dependency.
+    const methodHz = (v: number | null | undefined) =>
+      (typeof v === 'number' && isFinite(v) && v > 0) ? v : undefined;
+    const hasMethodFields = result.pitchPeakHz != null || result.pitchYinHz != null || result.pitchAaHz != null;
+    const series = {
+      peak: methodHz(result.pitchPeakHz),
+      yin: methodHz(result.pitchYinHz),
+      aa: methodHz(result.pitchAaHz) ?? (!hasMethodFields && pitchHz !== null ? pitchHz : undefined),
+    };
+    resolveRequest(frameId, { kind: 'data', pitchHz, harmonicEnergy, series });
   }
     } catch (e) {
   traceEvent({ kind: 'post_frame_error', hopIndex, timeSec, error: String(e) });
@@ -427,8 +478,14 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     return () => audio.removeEventListener('timeupdate', onTime);
   }, [sendDuringPlayback, waveformFull]);
 
+  // While the Vigilante's mark stands, the status line says so in plain
+  // language — one line, the only channel (RF-32) — ahead of the usual
+  // playing/ended lines: the analysis has stopped, and what is missing
+  // stays gray (the drawing itself does not change).
   const statusText = recording
     ? strings.recordButton.statusRecording
+    : apDead
+      ? strings.recordButton.statusApDead
     : playing
       ? syncLight === 'waiting'
         ? strings.recordButton.statusWaiting
@@ -450,7 +507,7 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
     ? colors.statusInSync
     : syncLight === 'waiting'
       ? colors.statusWaiting
-      : syncLight === 'noapi'
+      : syncLight === 'noapi' || syncLight === 'apdead'
         ? colors.statusNoApi
         : colors.blue[500];
   const lightLabel = syncLight === 'insync'
@@ -459,7 +516,9 @@ const RecordButton: React.FC<RecordButtonProps> = ({ setWaveform, registerReques
       ? strings.recordButton.syncWaiting
       : syncLight === 'noapi'
         ? strings.recordButton.syncNoApi
-        : strings.recordButton.syncApiAvailable;
+        : syncLight === 'apdead'
+          ? strings.recordButton.syncApDead
+          : strings.recordButton.syncApiAvailable;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
