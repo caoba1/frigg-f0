@@ -4,10 +4,6 @@
 
 package frigg.backend;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -23,37 +19,45 @@ import java.util.logging.Logger;
  * (present / past up to NFP / future), and delivers the results to the OQ,
  * which emits the outputs strictly in sequence order — a dummy plus a
  * WARTER when a frame is too late.
+ *
+ * Two standing rules (Carlos, 2026-12-29): frames are packed in the clear,
+ * with no encryption and no quantization — the bytes travel through the
+ * pipeline exactly as the frame came out (see {@link FrameRecord}); and an
+ * output that leaves the OQ waits for the drawer, which is waiting for it
+ * (see {@link DrawerSync}).
  */
 public final class FramePipeline {
 
     private static final Logger LOG = Logger.getLogger(FramePipeline.class.getName());
 
-    /** Handle for the OQ output of one submitted frame. */
+    /**
+     * Handle for the OQ output of one submitted frame. Awaiting the handle
+     * is the drawer side of the output synchronization (see DrawerSync):
+     * the drawer waits for the frame, the frame's output waits for the
+     * drawer, and {@link #await(long)} is where they meet — awaiting
+     * collects the output from the OQ's drawer rendezvous.
+     */
     public static final class OutputHandle {
         private final int seq;
-        private final CountDownLatch latch = new CountDownLatch(1);
-        private volatile OutputEnvelope envelope;
+        private final DrawerSync drawerSync;
 
-        OutputHandle(int seq) {
+        OutputHandle(int seq, DrawerSync drawerSync) {
             this.seq = seq;
+            this.drawerSync = drawerSync;
         }
 
         public int seq() {
             return seq;
         }
 
-        void resolve(OutputEnvelope envelope) {
-            this.envelope = envelope;
-            latch.countDown();
-        }
-
-        /** Waits up to {@code timeoutMillis} for this frame's output. */
+        /** Drawer side: waits up to {@code timeoutMillis} for this frame's
+         *  output and collects it from the OQ. */
         public OutputEnvelope await(long timeoutMillis) throws InterruptedException {
-            return latch.await(timeoutMillis, TimeUnit.MILLISECONDS) ? envelope : null;
+            return drawerSync.awaitFrame(seq, timeoutMillis);
         }
 
         public boolean isResolved() {
-            return latch.getCount() == 0;
+            return drawerSync.isCollected(seq);
         }
     }
 
@@ -64,7 +68,6 @@ public final class FramePipeline {
     private final AnalysisFrameBuffer afb;
     private final FrameHistory history;
     private final OutputQueue oq;
-    private final Map<Integer, OutputHandle> handles = new ConcurrentHashMap<>();
     private volatile Consumer<ProcessorContext> contextHook;
     private volatile boolean running;
     private Thread worker;
@@ -78,9 +81,24 @@ public final class FramePipeline {
         // The OQ receives the arrival signal: a frame is waiting for output.
         signal.subscribe(oq::expect);
         oq.addListener(envelope -> {
-            OutputHandle handle = handles.get(envelope.seq());
-            if (handle != null) {
-                handle.resolve(envelope);
+            // The frame's state follows what the OQ decided for it. The
+            // output itself is collected through the DrawerSync rendezvous
+            // (see OutputHandle), not through this listener.
+            FrameRecord record = tracker.get(envelope.seq());
+            if (record != null) {
+                record.state(envelope.dummy() ? FrameState.TIMED_OUT : FrameState.EMITTED);
+            }
+        });
+        oq.drawerSync().setOnCollected(seq -> {
+            FrameRecord record = tracker.get(seq);
+            if (record != null && record.state() == FrameState.EMITTED) {
+                record.state(FrameState.DRAWN);
+            }
+        });
+        oq.setLateDiscardListener(seq -> {
+            FrameRecord record = tracker.get(seq);
+            if (record != null) {
+                record.state(FrameState.DISCARDED_LATE);
             }
         });
     }
@@ -127,19 +145,10 @@ public final class FramePipeline {
         for (int gapSeq : registration.newGaps()) {
             oq.expectGap(gapSeq);
         }
-        OutputHandle handle = new OutputHandle(record.seq());
-        OutputHandle previous = handles.putIfAbsent(record.seq(), handle);
-        if (previous != null) {
-            return previous; // duplicate submission: the first one owns the output
-        }
-        // If the OQ already emitted this seq (a very late duplicate), resolve
-        // immediately with what went out.
-        for (OutputEnvelope envelope : oq.emitted()) {
-            if (envelope.seq() == record.seq()) {
-                handle.resolve(envelope);
-                return handle;
-            }
-        }
+        // The handle is the drawer-side wait for this frame's output: if the
+        // OQ already emitted it (a very late duplicate), the DrawerSync
+        // rendezvous returns it immediately.
+        OutputHandle handle = new OutputHandle(record.seq(), oq.drawerSync());
         afb.put(record);
         return handle;
     }

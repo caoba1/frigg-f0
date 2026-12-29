@@ -39,6 +39,18 @@ Every frame travels: **SequenceTracker → AFB → processor → OQ → output**
 - **Processor context** — while processing, a processor knows its present
   frame, whether the future block (next frame) has arrived, and can access
   any frame up to **NFP** frames into the past.
+- **Packaging** — frames are packed in the clear, with **no encryption and
+  no quantization**: the bytes travel through the AFB, the processor and
+  the OQ exactly as the frame came out.
+- **Output/drawer synchronization** — part of the OQ's output contract:
+  when a frame comes out of the OQ it waits, because the drawer (the
+  component that draws in the frontend) is also waiting. The frame that
+  leaves waits for the drawer; the drawer waits for the frame. They meet
+  in the OQ's `DrawerSync` rendezvous: an emitted output is "waiting for
+  the drawer" until the drawer collects it (frame state `EMITTED` →
+  `DRAWN`). In the HTTP server, the request handler is the drawer's agent:
+  it waits for the frame's output and collects it, and the response
+  carries the frame to the frontend's drawer.
 
 ## Configuration (environment variables)
 

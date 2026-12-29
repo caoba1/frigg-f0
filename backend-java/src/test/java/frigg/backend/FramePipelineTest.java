@@ -46,12 +46,13 @@ class FramePipelineTest {
             List<Integer> emittedSeqs = pipeline.oq().emitted().stream()
                     .map(OutputEnvelope::seq).toList();
             assertEquals(List.of(0, 1, 2, 3, 4), emittedSeqs);
-            // After processing, the frames' arrival signals are closed and
-            // their state says their real output was emitted.
+            // After processing, the frames' arrival signals are closed.
+            // This test collected every output by awaiting its handle —
+            // acting as the drawer — so the frames' state is DRAWN.
             for (int seq = 0; seq < 5; seq++) {
                 FrameRecord record = pipeline.tracker().get(seq);
                 assertFalse(record.pendingSignal().isOpen());
-                assertEquals(FrameState.EMITTED, record.state());
+                assertEquals(FrameState.DRAWN, record.state());
             }
         } finally {
             pipeline.stop();
@@ -164,6 +165,31 @@ class FramePipelineTest {
             assertThrows(NfpExceededException.class, () -> context.past(7));
         } finally {
             firstFrameGate.countDown();
+            pipeline.stop();
+        }
+    }
+
+    @Test
+    void emittedOutputWaitsForTheDrawerUntilItIsCollected() throws InterruptedException {
+        FramePipeline pipeline = new FramePipeline(TestSupport.config(30.0, 64), echoAnalyzer());
+        pipeline.start();
+        try {
+            FramePipeline.OutputHandle handle = pipeline.submit("file_frame_0",
+                    new byte[]{0}, "audio/wav");
+            // The frame comes out of the OQ... and waits, because the drawer
+            // has not collected it yet. Its state is EMITTED, not DRAWN.
+            assertTrue(TestSupport.awaitTrue(
+                    () -> pipeline.oq().drawerSync().isWaitingForDrawer(0), 3000),
+                    "the emitted output must be waiting for the drawer");
+            assertEquals(FrameState.EMITTED, pipeline.tracker().get(0).state());
+
+            // The drawer (this test, through the handle) collects it.
+            OutputEnvelope output = handle.await(5000);
+            assertNotNull(output);
+            assertFalse(pipeline.oq().drawerSync().isWaitingForDrawer(0));
+            assertTrue(pipeline.oq().drawerSync().isCollected(0));
+            assertEquals(FrameState.DRAWN, pipeline.tracker().get(0).state());
+        } finally {
             pipeline.stop();
         }
     }

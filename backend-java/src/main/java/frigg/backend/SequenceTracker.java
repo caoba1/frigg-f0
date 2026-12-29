@@ -91,6 +91,11 @@ public final class SequenceTracker {
 
         FrameRecord record = new FrameRecord(seq, frameId, data, filetype,
                 arrivalCounter++, System.nanoTime(), System.currentTimeMillis());
+        // The frame has arrived: its signal (arrived, not yet processed)
+        // opens now, at registration. Opening it here — and not when the
+        // AFB stores the frame — is what guarantees the signal can never
+        // open after the processor already closed it.
+        record.pendingSignal().open();
         records.put(seq, record);
         highestSeq = (highestSeq == null) ? seq : Math.max(highestSeq, seq);
         lowestSeq = (lowestSeq == null) ? seq : Math.min(lowestSeq, seq);

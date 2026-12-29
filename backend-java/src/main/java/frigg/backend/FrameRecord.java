@@ -8,6 +8,12 @@ package frigg.backend;
  * One frame plus everything needed to locate it in the sequence: its
  * sequence number, its position in arrival order, and its arrival
  * timestamps (specification point 1).
+ *
+ * Packaging rule (Carlos, 2026-12-29): the frame is packed in the clear,
+ * with no encryption and no quantization — {@link #data()} holds the
+ * frame's bytes exactly as they arrived, and the whole pipeline (AFB,
+ * processor, OQ) passes them through untouched, exactly as the frame came
+ * out.
  */
 public final class FrameRecord {
 

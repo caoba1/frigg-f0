@@ -64,16 +64,21 @@ public final class FrameHistory {
      * the dummy-filled gap). Throws NfpExceededException when n &gt; NFP.
      */
     public synchronized FrameRecord past(int n) {
+        if (presentSeq == null) {
+            throw new IllegalStateException("No present frame set");
+        }
+        return pastFrom(presentSeq, n);
+    }
+
+    /** The frame {@code n} frames before an explicit present frame. */
+    public synchronized FrameRecord pastFrom(int fromSeq, int n) {
         if (n < 1) {
             throw new IllegalArgumentException("n must be >= 1, got " + n);
         }
         if (n > nfp) {
             throw new NfpExceededException(n, nfp);
         }
-        if (presentSeq == null) {
-            throw new IllegalStateException("No present frame set");
-        }
-        return frames.get(presentSeq - n);
+        return frames.get(fromSeq - n);
     }
 
     /** The next frame (present + 1) if it has already arrived, else null. */
@@ -81,6 +86,11 @@ public final class FrameHistory {
         if (presentSeq == null) {
             throw new IllegalStateException("No present frame set");
         }
-        return frames.get(presentSeq + 1);
+        return futureFrom(presentSeq);
+    }
+
+    /** The frame right after an explicit present frame, if it arrived. */
+    public synchronized FrameRecord futureFrom(int fromSeq) {
+        return frames.get(fromSeq + 1);
     }
 }

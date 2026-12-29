@@ -16,10 +16,14 @@ import java.util.List;
 public final class ProcessorContext {
 
     private final FrameRecord present;
+    private final int presentSeq;
     private final FrameHistory history;
 
     ProcessorContext(FrameRecord present, FrameHistory history) {
         this.present = present;
+        // The context is a snapshot: it always answers about THIS present
+        // frame, even if the pipeline has already moved on to later frames.
+        this.presentSeq = present.seq();
         this.history = history;
     }
 
@@ -40,14 +44,14 @@ public final class ProcessorContext {
 
     /** The frame {@code n} frames before the present (1..NFP). */
     public FrameRecord past(int n) {
-        return history.past(n);
+        return history.pastFrom(presentSeq, n);
     }
 
     /** All reachable past frames, oldest first, up to NFP of them. */
     public List<FrameRecord> pastFrames() {
         List<FrameRecord> result = new ArrayList<>();
         for (int n = history.nfp(); n >= 1; n--) {
-            FrameRecord record = history.past(n);
+            FrameRecord record = history.pastFrom(presentSeq, n);
             if (record != null) {
                 result.add(record);
             }
@@ -57,6 +61,6 @@ public final class ProcessorContext {
 
     /** The next frame, if it has already arrived. */
     public FrameRecord future() {
-        return history.future();
+        return history.futureFrom(presentSeq);
     }
 }

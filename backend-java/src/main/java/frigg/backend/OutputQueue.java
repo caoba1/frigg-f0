@@ -38,23 +38,31 @@ public final class OutputQueue {
         final int seq;
         String frameId;            // null for a gap slot (frame never arrived)
         final long deadlineNanos;
+        /** True when the frame arrived after the emission pointer had
+         *  already passed its seq: it can no longer join the ordered
+         *  stream, so its output is emitted on its own as soon as it is
+         *  ready (or as a dummy when its timer expires). */
+        final boolean detached;
         AnalysisResult result;     // set by deliver()
         boolean emitted;
         ScheduledFuture<?> timer;
 
-        Slot(int seq, String frameId, long deadlineNanos) {
+        Slot(int seq, String frameId, long deadlineNanos, boolean detached) {
             this.seq = seq;
             this.frameId = frameId;
             this.deadlineNanos = deadlineNanos;
+            this.detached = detached;
         }
     }
 
     private final PipelineConfig config;
+    private final DrawerSync drawerSync = new DrawerSync();
     private final ScheduledExecutorService timers;
     private final Map<Integer, Slot> slots = new HashMap<>();
     private final Map<Integer, Warter> warterPool = new HashMap<>();
     private final List<OutputEnvelope> emitted = new ArrayList<>();
     private final List<Consumer<OutputEnvelope>> listeners = new ArrayList<>();
+    private Consumer<Integer> lateDiscardListener;
     private Integer nextEmitSeq;
 
     public OutputQueue(PipelineConfig config) {
@@ -69,6 +77,23 @@ public final class OutputQueue {
 
     public synchronized void addListener(Consumer<OutputEnvelope> listener) {
         listeners.add(listener);
+    }
+
+    /** Called when a late result is discarded (handed to its WARTER, or
+     *  dropped because no WARTER was waiting anymore). */
+    public synchronized void setLateDiscardListener(Consumer<Integer> listener) {
+        this.lateDiscardListener = listener;
+    }
+
+    private void notifyLateDiscarded(int seq) {
+        Consumer<Integer> listener = lateDiscardListener;
+        if (listener != null) {
+            try {
+                listener.accept(seq);
+            } catch (RuntimeException e) {
+                LOG.log(Level.SEVERE, "OQ: late-discard listener failed for seq=" + seq, e);
+            }
+        }
     }
 
     /**
@@ -105,9 +130,10 @@ public final class OutputQueue {
         if (nextEmitSeq == null) {
             nextEmitSeq = seq;
         }
+        boolean detached = seq < nextEmitSeq;
         long timeoutMillis = Math.round(config.oqFrameTimeoutSeconds * 1000.0);
         Slot slot = new Slot(seq, frameId,
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis));
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis), detached);
         slots.put(seq, slot);
         slot.timer = timers.schedule(() -> onTimeout(seq), timeoutMillis, TimeUnit.MILLISECONDS);
         LOG.info("OQ: expecting output for seq=" + seq + " (frame_id=" + frameId
@@ -127,13 +153,14 @@ public final class OutputQueue {
             // slot (the AFB fires the signal after enqueueing). Park the
             // result in a slot so expect() can emit it right away.
             LOG.info("OQ: result for seq=" + seq + " arrived before its slot; parking it");
-            slot = new Slot(seq, null, System.nanoTime());
+            boolean detached = nextEmitSeq != null && seq < nextEmitSeq;
+            slot = new Slot(seq, null, System.nanoTime(), detached);
             slot.result = result;
             slots.put(seq, slot);
             if (nextEmitSeq == null) {
                 nextEmitSeq = seq;
             }
-            tryEmitLocked();
+            afterResultLocked(slot);
             return;
         }
         if (slot.emitted) {
@@ -144,11 +171,27 @@ public final class OutputQueue {
                 LOG.warning("OQ: late result for seq=" + seq
                         + " but no WARTER is waiting; discarding it");
             }
+            notifyLateDiscarded(seq);
             return;
         }
         slot.result = result;
         LOG.info("OQ: result received for seq=" + seq);
-        tryEmitLocked();
+        afterResultLocked(slot);
+    }
+
+    /** Emits a slot that just received its result: on its own when the slot
+     *  is detached from the ordered stream, otherwise via the ordered
+     *  emission pointer. */
+    private void afterResultLocked(Slot slot) {
+        if (slot.detached) {
+            if (slot.timer != null) {
+                slot.timer.cancel(false);
+            }
+            emitLocked(new OutputEnvelope(slot.frameId, slot.seq, slot.result, false));
+            slot.emitted = true;
+        } else {
+            tryEmitLocked();
+        }
     }
 
     private void onTimeout(int seq) {
@@ -189,6 +232,10 @@ public final class OutputQueue {
     private void emitLocked(OutputEnvelope envelope) {
         emitted.add(envelope);
         LOG.info("OQ: output emitted seq=" + envelope.seq() + " dummy=" + envelope.dummy());
+        // Listeners first (they record the emission, e.g. the frame's
+        // EMITTED state), and only then is the output offered to the
+        // drawer rendezvous — so a fast drawer can never collect a frame
+        // whose emission has not been recorded yet.
         for (Consumer<OutputEnvelope> listener : new ArrayList<>(listeners)) {
             try {
                 listener.accept(envelope);
@@ -197,6 +244,9 @@ public final class OutputQueue {
                         + envelope.seq(), e);
             }
         }
+        // The frame is out: from here it waits for the drawer, which is
+        // waiting for it (see DrawerSync — the output contract).
+        drawerSync.offer(envelope);
     }
 
     private void spawnWarterLocked(int seq, long deadlineNanos) {
@@ -223,6 +273,11 @@ public final class OutputQueue {
     /** All outputs emitted so far, in emission (sequence) order. */
     public synchronized List<OutputEnvelope> emitted() {
         return new ArrayList<>(emitted);
+    }
+
+    /** The rendezvous where emitted outputs wait for the drawer. */
+    public DrawerSync drawerSync() {
+        return drawerSync;
     }
 
     /** The WARTER currently waiting for seq, or null. */

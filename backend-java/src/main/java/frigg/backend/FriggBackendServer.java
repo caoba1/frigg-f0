@@ -29,7 +29,11 @@ import java.util.logging.Logger;
  * with the same error semantics (400 missing/invalid input, 413 oversize).
  * Internally each request travels the AFB -&gt; processor -&gt; OQ pipeline
  * and the response is the OQ's output for that frame, which may be the
- * marked dummy payload if the frame timed out at the OQ.
+ * marked dummy payload if the frame timed out at the OQ. The handler is
+ * the drawer's agent in the output synchronization (see DrawerSync): the
+ * frame's output waits in the OQ's rendezvous while the handler waits for
+ * it, and the handler collects it with OutputHandle.await() — the response
+ * then carries the frame to the frontend's drawer.
  */
 public final class FriggBackendServer {
 
@@ -80,6 +84,7 @@ public final class FriggBackendServer {
     }
 
     private void handleAnalyzeFrame(HttpExchange exchange) throws IOException {
+        LOG.info("POST /api/analyze_frame: request received");
         try {
             if (!"POST".equals(exchange.getRequestMethod())) {
                 respond(exchange, 405, "{\"error\":\"Method not allowed\"}");
@@ -148,6 +153,7 @@ public final class FriggBackendServer {
 
     private static void respond(HttpExchange exchange, int status, String json)
             throws IOException {
+        LOG.info("POST /api/analyze_frame: response " + status);
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(status, bytes.length);

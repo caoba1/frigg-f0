@@ -32,7 +32,7 @@ class AnalysisFrameBufferTest {
     }
 
     @Test
-    void arrivalSignalOpensOnPutAndNotifiesSubscribers() {
+    void arrivalSignalOpensAtArrivalAndPutNotifiesSubscribers() {
         ArrivalSignal signal = new ArrivalSignal();
         List<Integer> notified = new ArrayList<>();
         signal.subscribe(record -> notified.add(record.seq()));
@@ -40,10 +40,11 @@ class AnalysisFrameBufferTest {
         SequenceTracker tracker = new SequenceTracker();
 
         FrameRecord record = tracker.register("file_frame_0", new byte[0], "audio/wav").record();
-        assertTrue(!record.pendingSignal().isOpen());
+        // The signal opens at arrival (registration): the frame is here and
+        // has not been processed yet.
+        assertTrue(record.pendingSignal().isOpen());
         afb.put(record);
 
-        // The signal says: this frame has arrived and is not processed yet.
         assertTrue(record.pendingSignal().isOpen());
         assertEquals(List.of(0), notified);
     }
